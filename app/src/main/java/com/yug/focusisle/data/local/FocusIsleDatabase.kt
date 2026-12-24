@@ -1,0 +1,119 @@
+package com.yug.focusisle.data.local
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Database(
+    entities = [
+        PlayerProfile::class,
+        FocusSession::class,
+        ActiveFocusSession::class,
+        OwnedIslandObject::class
+    ],
+    version = 6,
+    exportSchema = false
+)
+abstract class FocusIsleDatabase : RoomDatabase() {
+
+    abstract fun focusIsleDao(): FocusIsleDao
+
+    companion object {
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Add column with default empty string for existing rows
+                db.execSQL("ALTER TABLE focus_sessions ADD COLUMN sessionId TEXT NOT NULL DEFAULT ''")
+
+                // 2. Ensure all existing legacy rows get a unique session identifier
+                db.execSQL("UPDATE focus_sessions SET sessionId = 'legacy_' || id WHERE sessionId = ''")
+
+                // 3. Create the unique index on sessionId
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_focus_sessions_sessionId` ON `focus_sessions` (`sessionId`)")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `active_focus_sessions` (
+                        `id` INTEGER NOT NULL,
+                        `sessionId` TEXT NOT NULL,
+                        `durationMinutes` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `deadlineElapsedRealtime` INTEGER,
+                        `remainingMillis` INTEGER NOT NULL,
+                        `bootCount` INTEGER NOT NULL,
+                        `createdAtEpochMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """)
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `owned_island_objects` (
+                        `instanceId` TEXT NOT NULL,
+                        `itemId` TEXT NOT NULL,
+                        `purchasedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`instanceId`)
+                    )
+                """)
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE owned_island_objects ADD COLUMN gridX INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE owned_island_objects ADD COLUMN gridY INTEGER DEFAULT NULL")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_profile ADD COLUMN lastAcknowledgedLevel INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        @Volatile
+        private var INSTANCE: FocusIsleDatabase? = null
+
+        @Volatile
+        private var DEMO_INSTANCE: FocusIsleDatabase? = null
+
+        fun getDatabase(context: Context): FocusIsleDatabase {
+            val isDemo = try {
+                com.yug.focusisle.debug.DebugPreferences.isDemoMode(context)
+            } catch (_: Throwable) {
+                false
+            }
+
+            if (isDemo) {
+                return DEMO_INSTANCE ?: synchronized(this) {
+                    DEMO_INSTANCE ?: Room.databaseBuilder(
+                        context.applicationContext,
+                        FocusIsleDatabase::class.java,
+                        "focusisle_demo_database"
+                    )
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .build().also { DEMO_INSTANCE = it }
+                }
+            } else {
+                return INSTANCE ?: synchronized(this) {
+                    INSTANCE ?: Room.databaseBuilder(
+                        context.applicationContext,
+                        FocusIsleDatabase::class.java,
+                        "focusisle_database"
+                    )
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .build().also { INSTANCE = it }
+                }
+            }
+        }
+    }
+}

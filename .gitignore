@@ -1,0 +1,71 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Gradle generated files
+.gradle/
+build/
+**/build/
+
+# Gradle caches accidentally stored inside project
+/gradle/caches/
+/gradle/daemon/
+/gradle/native/
+/gradle/kotlin-profile/
+/gradle/workers/
+/gradle/notifications/
+/gradle/jdks/
+/gradle/wrapper/dists/
+
+# Kotlin generated files
+.kotlin/
+
+# Local artifacts
+.artifacts/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Machine-specific configuration
+local.properties
+
+# Android Studio local files
+.idea/workspace.xml
+.idea/caches/
+.idea/shelf/
+*.iml
+
+# Logs
+*.log
+
+# Generated application packages
+*.apk
+*.aab
+
+# Signing credentials
+*.jks
+*.keystore
+key.properties
+keystore.properties
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Local Android Studio configuration
+.idea/
+
+# Generated Gradle placeholder
+/gradle/android/FakeDependency.jar
