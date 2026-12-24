@@ -173,6 +173,9 @@ class FocusIsleRepository(
         return dao.getActiveFocusSession()
     }
 
+    suspend fun completedSessionById(sessionId: String): FocusSession? =
+        dao.completedSessionById(sessionId)
+
     // Start an active focus session.
     suspend fun startActiveFocusSession(
         sessionId: String,
@@ -184,10 +187,6 @@ class FocusIsleRepository(
         require(sessionId.isNotBlank()) { "Session identifier must not be blank." }
         require(durationMinutes > 0) { "Duration must be greater than zero." }
 
-        if (dao.getActiveFocusSession() != null) {
-            return false
-        }
-
         val activeSession = com.yug.focusisle.data.local.ActiveFocusSession(
             id = 1,
             sessionId = sessionId,
@@ -198,8 +197,7 @@ class FocusIsleRepository(
             bootCount = bootCount,
             createdAtEpochMillis = System.currentTimeMillis()
         )
-        dao.upsertActiveFocusSession(activeSession)
-        return true
+        return dao.insertActiveIfEmpty(activeSession) != -1L
     }
 
     // Pause active focus session conditionally.
@@ -249,6 +247,7 @@ class FocusIsleRepository(
             sessionId = sessionId,
             durationMinutes = durationMinutes,
             sunlightEarned = sunlightEarned,
+            // History uses the time the session was recorded, even for a delayed alarm.
             completedAt = System.currentTimeMillis()
         )
         return dao.completeActiveSessionSafely(session, expectedBootCount, currentElapsedRealtime)

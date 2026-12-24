@@ -7,12 +7,12 @@ plugins {
 
 android {
     namespace = "com.yug.focusisle"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.yug.focusisle"
         minSdk = 31
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0"
 

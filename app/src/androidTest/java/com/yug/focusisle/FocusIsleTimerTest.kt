@@ -1,6 +1,7 @@
 package com.yug.focusisle
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -8,6 +9,8 @@ import com.yug.focusisle.data.local.FocusIsleDao
 import com.yug.focusisle.data.local.FocusIsleDatabase
 import com.yug.focusisle.data.repository.FocusIsleRepository
 import com.yug.focusisle.ui.viewmodel.FocusIsleViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -29,6 +32,7 @@ class FocusIsleTimerTest {
     private lateinit var dao: FocusIsleDao
     private lateinit var repository: FocusIsleRepository
 
+    private val models = mutableListOf<FocusIsleViewModel>()
     private var mockTime = 1000L
     private var mockBootCount = 5
 
@@ -49,6 +53,11 @@ class FocusIsleTimerTest {
     @After
     @Throws(IOException::class)
     fun closeDb() {
+        runBlocking {
+            for (model in models) {
+                model.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            }
+        }
         database.close()
     }
 
@@ -184,7 +193,7 @@ class FocusIsleTimerTest {
             repository,
             timeProvider = { mockTime },
             bootCountProvider = { mockBootCount }
-        )
+        ).also { models.add(it) }
         viewModel.recoverActiveSession()
 
         val session2 = dao.getActiveFocusSession()
@@ -210,7 +219,7 @@ class FocusIsleTimerTest {
             repository,
             timeProvider = { mockTime },
             bootCountProvider = { mockBootCount }
-        )
+        ).also { models.add(it) }
         viewModel.recoverActiveSession()
 
         val active = dao.getActiveFocusSession()
@@ -235,7 +244,7 @@ class FocusIsleTimerTest {
             repository,
             timeProvider = { mockTime },
             bootCountProvider = { mockBootCount }
-        )
+        ).also { models.add(it) }
         viewModel.recoverActiveSession()
 
         assertNull(dao.getActiveFocusSession())
@@ -261,7 +270,7 @@ class FocusIsleTimerTest {
             repository,
             timeProvider = { mockTime },
             bootCountProvider = { mockBootCount }
-        )
+        ).also { models.add(it) }
         viewModel.recoverActiveSession()
         viewModel.recoverActiveSession()
 
@@ -287,7 +296,7 @@ class FocusIsleTimerTest {
             repository,
             timeProvider = { mockTime },
             bootCountProvider = { 6 }
-        )
+        ).also { models.add(it) }
         viewModel.recoverActiveSession()
 
         assertNull(dao.getActiveFocusSession())
@@ -315,7 +324,7 @@ class FocusIsleTimerTest {
             repository,
             timeProvider = { mockTime },
             bootCountProvider = { mockBootCount }
-        )
+        ).also { models.add(it) }
         viewModel.recoverActiveSession()
 
         val active = dao.getActiveFocusSession()
@@ -402,7 +411,7 @@ class FocusIsleTimerTest {
             repository,
             timeProvider = { mockTime },
             bootCountProvider = { mockBootCount }
-        )
+        ).also { models.add(it) }
         viewModel.recoverActiveSession()
 
         // Evaluates remaining time immediately as 20 minutes (1,200,000 ms)

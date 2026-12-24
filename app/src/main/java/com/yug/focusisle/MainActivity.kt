@@ -63,6 +63,27 @@ import com.yug.focusisle.ui.viewmodel.FocusIsleViewModel
 import com.yug.focusisle.ui.viewmodel.FocusIsleViewModelFactory
 
 class MainActivity : ComponentActivity() {
+    private lateinit var focusModel: FocusIsleViewModel
+    private var restoredTimerId: String? = null
+
+    override fun onResume() {
+        super.onResume()
+        focusModel.onHostResumed(restoredTimerId)
+        restoredTimerId = null
+    }
+
+    override fun onStop() {
+        focusModel.onHostStopped()
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        val id = focusModel.activeSession.value?.sessionId
+            ?: focusModel.completedSession.value?.sessionId
+            ?: restoredTimerId
+        outState.putString("focusisle.trackedSession", id)
+        super.onSaveInstanceState(outState)
+    }
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,6 +119,9 @@ class MainActivity : ComponentActivity() {
             this,
             factory
         )[FocusIsleViewModel::class.java]
+
+        focusModel = viewModel
+        restoredTimerId = savedInstanceState?.getString("focusisle.trackedSession")
 
         // 4. Display the application.
         setContent {
@@ -176,6 +200,21 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
     val ownedIslandObjects by viewModel.ownedIslandObjects.collectAsState()
     val placedObjects by viewModel.placedObjects.collectAsState()
     val inventoryObjects by viewModel.inventoryObjects.collectAsState()
+
+    val timerError by viewModel.timerError.collectAsState()
+    timerError?.let { message ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissTimerError,
+            title = { Text("Timer needs attention") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.retryTimerSync() }) { Text("Retry") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissTimerError) { Text("Close") }
+            }
+        )
+    }
 
     val isMainTab = currentScreen is Screen.MainTab
 
@@ -331,8 +370,15 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                             },
                             onStartTimer = { minutes ->
                                 val running = activeSession
-                                if (running == null) viewModel.startFocusSession(minutes)
-                                currentScreen = Screen.FocusTimer(running?.durationMinutes ?: minutes)
+                                if (running != null) {
+                                    currentScreen = Screen.FocusTimer(running.durationMinutes)
+                                } else {
+                                    viewModel.startFocusSession(minutes) { actualMinutes ->
+                                        if (currentScreen == Screen.FocusSession) {
+                                            currentScreen = Screen.FocusTimer(actualMinutes)
+                                        }
+                                    }
+                                }
                             }
                         )
                     }
@@ -594,7 +640,9 @@ fun FocusTimerScreen(
     val remainingMillis by viewModel.remainingMillis.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
     val isPaused by viewModel.isPaused.collectAsState()
-    val isComplete by viewModel.isComplete.collectAsState()
+    val initialized by viewModel.isInitialized.collectAsState()
+    val completed by viewModel.completedSession.collectAsState()
+    val isComplete = completed != null
 
     // Begin Focus owns the start action. A restored destination only observes the timer.
     val displaySeconds = (remainingMillis.coerceAtLeast(0L) + 999L) / 1_000L
@@ -660,12 +708,13 @@ fun FocusTimerScreen(
                     Text(
                         text = when {
                             isComplete ->
-                                "Session completed! +${durationMinutes / 5} Sunlight earned."
+                                "Session completed! +${completed?.sunlightEarned} Sunlight earned."
 
                             isRunning ->
                                 "Stay focused. Your island is growing."
 
                             isPaused -> "Session paused."
+                            !initialized -> "Restoring your $durationMinutes min timer…"
                             else -> "No active session."
                         },
                         fontSize = 14.sp,
@@ -707,10 +756,7 @@ fun FocusTimerScreen(
             }
 
             OutlinedButton(
-                onClick = {
-                    viewModel.resetFocusSession()
-                    onBack()
-                },
+                onClick = { viewModel.resetFocusSession { onBack() } },
                 enabled = isRunning || isPaused,
                 modifier = Modifier
                     .fillMaxWidth()

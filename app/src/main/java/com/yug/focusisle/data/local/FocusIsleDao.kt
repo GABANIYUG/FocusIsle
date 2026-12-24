@@ -113,6 +113,13 @@ abstract class FocusIsleDao {
     @Query("SELECT * FROM active_focus_sessions WHERE id = 1")
     abstract suspend fun getActiveFocusSession(): ActiveFocusSession?
 
+    @Query("SELECT * FROM focus_sessions WHERE sessionId = :sessionId LIMIT 1")
+    abstract suspend fun completedSessionById(sessionId: String): FocusSession?
+
+    // id = 1 is the single active slot. A second start must never replace it.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertActiveIfEmpty(session: ActiveFocusSession): Long
+
     // 12. Insert or replace active focus session.
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsertActiveFocusSession(session: ActiveFocusSession)
@@ -151,6 +158,8 @@ abstract class FocusIsleDao {
         val active = getActiveFocusSession() ?: return false
         if (active.sessionId != session.sessionId) return false
         if (active.status != "RUNNING") return false
+        if (active.durationMinutes != session.durationMinutes) return false
+        if (session.sunlightEarned != active.durationMinutes / 5) return false
         if (active.bootCount != expectedBootCount) return false
         if (active.deadlineElapsedRealtime == null || active.deadlineElapsedRealtime > currentElapsedRealtime) return false
 

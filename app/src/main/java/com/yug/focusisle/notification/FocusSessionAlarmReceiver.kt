@@ -15,6 +15,9 @@ class FocusSessionAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
+        if (action != FocusSessionAlarmScheduler.ACTION_COMPLETE &&
+            action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        ) return
 
         val pendingResult = goAsync()
 
@@ -26,7 +29,10 @@ class FocusSessionAlarmReceiver : BroadcastReceiver() {
 
                 if (action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) {
                     val active = repository.getActiveFocusSession()
-                    if (active != null && active.status == "RUNNING" && active.deadlineElapsedRealtime != null) {
+                    if (active != null && active.status == "RUNNING" &&
+                        active.bootCount == getSystemBootCount(context) &&
+                        active.deadlineElapsedRealtime != null
+                    ) {
                         FocusSessionAlarmScheduler.scheduleCompletionAlarm(
                             context = context.applicationContext,
                             sessionId = active.sessionId,
@@ -38,9 +44,7 @@ class FocusSessionAlarmReceiver : BroadcastReceiver() {
                 }
 
                 val sessionId = intent.getStringExtra(FocusSessionAlarmScheduler.EXTRA_SESSION_ID) ?: return@launch
-                val durationMinutes = intent.getIntExtra(FocusSessionAlarmScheduler.EXTRA_DURATION_MINUTES, 0)
-
-                if (sessionId.isBlank() || durationMinutes <= 0) return@launch
+                if (sessionId.isBlank()) return@launch
 
                 val activeSession = repository.getActiveFocusSession()
                 val currentElapsed = SystemClock.elapsedRealtime()
@@ -50,6 +54,8 @@ class FocusSessionAlarmReceiver : BroadcastReceiver() {
                     activeSession.status == "RUNNING" &&
                     activeSession.deadlineElapsedRealtime != null
                 ) {
+                    // Intent extras may be stale. Use the duration stored in Room.
+                    val durationMinutes = activeSession.durationMinutes
                     val bootCount = getSystemBootCount(context)
                     if (activeSession.bootCount == bootCount) {
                         if (currentElapsed >= activeSession.deadlineElapsedRealtime) {
@@ -78,22 +84,20 @@ class FocusSessionAlarmReceiver : BroadcastReceiver() {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("FocusIsleAlarm", "Alarm processing failed", error)
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
-    private fun getSystemBootCount(context: Context): Int {
-        return try {
-            android.provider.Settings.Global.getInt(
-                context.contentResolver,
-                android.provider.Settings.Global.BOOT_COUNT,
-                0
-            )
-        } catch (_: Exception) {
+    private fun getSystemBootCount(context: Context): Int =
+        android.provider.Settings.Global.getInt(
+            context.contentResolver,
+            android.provider.Settings.Global.BOOT_COUNT,
             0
-        }
-    }
+        )
 }
