@@ -1,14 +1,12 @@
 package com.yug.focusisle.notification
 
+import androidx.core.net.toUri
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 
 object FocusSessionAlarmScheduler {
-
     const val ACTION_COMPLETE = "com.yug.focusisle.ACTION_FOCUS_SESSION_COMPLETE"
     const val EXTRA_SESSION_ID = "EXTRA_SESSION_ID"
     const val EXTRA_DURATION_MINUTES = "EXTRA_DURATION_MINUTES"
@@ -17,12 +15,11 @@ object FocusSessionAlarmScheduler {
      * Checks if exact alarm scheduling is allowed on Android 12+ (API 31+).
      */
     fun canScheduleExactAlarms(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            alarmManager?.canScheduleExactAlarms() ?: false
-        } else {
-            true
-        }
+        val alarmManager =
+            context.getSystemService(AlarmManager::class.java)
+                ?: return false
+
+        return alarmManager.canScheduleExactAlarms()
     }
 
     /**
@@ -35,7 +32,7 @@ object FocusSessionAlarmScheduler {
     ): PendingIntent {
         val intent = Intent(context, FocusSessionAlarmReceiver::class.java).apply {
             action = ACTION_COMPLETE
-            data = Uri.parse("focusisle://session/$sessionId")
+            data = "focusisle://session/$sessionId".toUri()
             putExtra(EXTRA_SESSION_ID, sessionId)
             putExtra(EXTRA_DURATION_MINUTES, durationMinutes)
         }
