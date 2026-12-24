@@ -11,6 +11,10 @@ data class PlayerProfile(
     val sunlight: Int = 0,
     val totalFocusMinutes: Int = 0,
     val islandLevel: Int = 1,
-    val lastAcknowledgedLevel: Int = 1
+    val lastAcknowledgedLevel: Int = 1,
+    @androidx.room.ColumnInfo(defaultValue = "60")
+    val dailyGoalMinutes: Int = 60,
+    @androidx.room.ColumnInfo(defaultValue = "25")
+    val lastFocusMinutes: Int = 25
 
 )

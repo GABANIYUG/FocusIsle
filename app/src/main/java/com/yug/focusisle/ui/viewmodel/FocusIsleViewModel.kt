@@ -382,14 +382,32 @@ class FocusIsleViewModel(
 
     fun startFocusSession(durationMinutes: Int) = startFocusSession(durationMinutes) {}
 
-    fun startFocusSession(durationMinutes: Int, onReady: (Int) -> Unit) {
+    fun setDailyGoal(minutes: Int) {
+        timerAction { repository.setDailyGoal(minutes) }
+    }
+
+    fun saveReflection(sessionId: String, answer: String?) {
+        timerAction {
+            if (repository.saveReflection(sessionId, answer)) {
+                val result = _completedSession.value
+                if (result?.sessionId == sessionId) {
+                    _completedSession.value = result.copy(reflection = answer)
+                }
+            }
+        }
+    }
+
+    fun startFocusSession(durationMinutes: Int, onReady: (Int) -> Unit) =
+        startFocusSession(durationMinutes, null, onReady)
+
+    fun startFocusSession(durationMinutes: Int, intention: String?, onReady: (Int) -> Unit) {
         if (durationMinutes <= 0) return
         timerAction {
             ensureReady()
             val id = UUID.randomUUID().toString()
             val total = durationMinutes * 60_000L
             val started = repository.startActiveFocusSession(
-                id, durationMinutes, timeProvider() + total, total, bootCountProvider()
+                id, durationMinutes, timeProvider() + total, total, bootCountProvider(), intention
             )
             if (started) trackedId = id
             reconcile(reschedule = true)

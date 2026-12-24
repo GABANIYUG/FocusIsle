@@ -120,6 +120,23 @@ abstract class FocusIsleDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertActiveIfEmpty(session: ActiveFocusSession): Long
 
+    @Query("UPDATE player_profile SET dailyGoalMinutes = :minutes WHERE id = 1")
+    abstract suspend fun updateDailyGoal(minutes: Int): Int
+
+    @Query("UPDATE player_profile SET lastFocusMinutes = :minutes WHERE id = 1")
+    abstract suspend fun rememberDuration(minutes: Int): Int
+
+    @Query("UPDATE focus_sessions SET reflection = :answer WHERE sessionId = :sessionId")
+    abstract suspend fun updateReflection(sessionId: String, answer: String?): Int
+
+    @Transaction
+    open suspend fun startWithPreferences(session: ActiveFocusSession): Boolean {
+        if (insertActiveIfEmpty(session) == -1L) return false
+        insertDefaultProfile(PlayerProfile())
+        check(rememberDuration(session.durationMinutes) == 1)
+        return true
+    }
+
     // 12. Insert or replace active focus session.
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsertActiveFocusSession(session: ActiveFocusSession)
@@ -131,8 +148,10 @@ abstract class FocusIsleDao {
     // 14. Complete session and clear active session atomically.
     @Transaction
     open suspend fun completeAndClearActiveSession(session: FocusSession): Boolean {
-        val recorded = recordCompletedSession(session)
-        deleteActiveFocusSession()
+        val active = getActiveFocusSession() ?: return false
+        if (active.sessionId != session.sessionId) return false
+        val recorded = recordCompletedSession(session.copy(intention = active.intention))
+        deleteActiveSessionConditionally(active.sessionId)
         return recorded
     }
 
@@ -163,7 +182,8 @@ abstract class FocusIsleDao {
         if (active.bootCount != expectedBootCount) return false
         if (active.deadlineElapsedRealtime == null || active.deadlineElapsedRealtime > currentElapsedRealtime) return false
 
-        val recorded = recordCompletedSession(session)
+        // The persisted intention is authoritative even when the receiver wins.
+        val recorded = recordCompletedSession(session.copy(intention = active.intention))
         deleteActiveSessionConditionally(session.sessionId)
         return recorded
     }

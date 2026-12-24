@@ -5,6 +5,7 @@ import com.yug.focusisle.data.local.FocusIsleDao
 import com.yug.focusisle.data.local.FocusSession
 import com.yug.focusisle.data.local.PlayerProfile
 import com.yug.focusisle.data.model.DailyFocusStats
+import com.yug.focusisle.data.model.FocusOptions
 import com.yug.focusisle.data.model.WeeklyFocusStats
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -176,14 +177,27 @@ class FocusIsleRepository(
     suspend fun completedSessionById(sessionId: String): FocusSession? =
         dao.completedSessionById(sessionId)
 
+    suspend fun setDailyGoal(minutes: Int) {
+        require(minutes in FocusOptions.goals)
+        ensurePlayerProfile()
+        check(dao.updateDailyGoal(minutes) == 1)
+    }
+
+    suspend fun saveReflection(sessionId: String, answer: String?): Boolean {
+        require(answer == null || answer in FocusOptions.reflections)
+        return dao.updateReflection(sessionId, answer) == 1
+    }
+
     // Start an active focus session.
     suspend fun startActiveFocusSession(
         sessionId: String,
         durationMinutes: Int,
         deadlineElapsedRealtime: Long,
         remainingMillis: Long,
-        bootCount: Int
+        bootCount: Int,
+        intention: String? = null
     ): Boolean {
+        require(intention == null || intention in FocusOptions.intentions)
         require(sessionId.isNotBlank()) { "Session identifier must not be blank." }
         require(durationMinutes > 0) { "Duration must be greater than zero." }
 
@@ -195,9 +209,10 @@ class FocusIsleRepository(
             deadlineElapsedRealtime = deadlineElapsedRealtime,
             remainingMillis = remainingMillis,
             bootCount = bootCount,
-            createdAtEpochMillis = System.currentTimeMillis()
+            createdAtEpochMillis = System.currentTimeMillis(),
+            intention = intention
         )
-        return dao.insertActiveIfEmpty(activeSession) != -1L
+        return dao.startWithPreferences(activeSession)
     }
 
     // Pause active focus session conditionally.

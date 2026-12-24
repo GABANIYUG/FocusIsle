@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ActiveFocusSession::class,
         OwnedIslandObject::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class FocusIsleDatabase : RoomDatabase() {
@@ -80,6 +80,25 @@ abstract class FocusIsleDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE active_focus_sessions ADD COLUMN intention TEXT")
+                db.execSQL("ALTER TABLE focus_sessions ADD COLUMN intention TEXT")
+                db.execSQL("ALTER TABLE focus_sessions ADD COLUMN reflection TEXT")
+                db.execSQL("ALTER TABLE player_profile ADD COLUMN dailyGoalMinutes INTEGER NOT NULL DEFAULT 60")
+                db.execSQL("ALTER TABLE player_profile ADD COLUMN lastFocusMinutes INTEGER NOT NULL DEFAULT 25")
+                db.execSQL("""
+                    UPDATE player_profile SET lastFocusMinutes = COALESCE(
+                        (SELECT durationMinutes FROM active_focus_sessions
+                         WHERE id = 1 AND durationMinutes IN (15,25,45,60)),
+                        (SELECT durationMinutes FROM focus_sessions
+                         WHERE durationMinutes IN (15,25,45,60) ORDER BY completedAt DESC, id DESC LIMIT 1),
+                        25
+                    ) WHERE id = 1
+                """)
+            }
+        }
+
         @Volatile
         private var INSTANCE: FocusIsleDatabase? = null
 
@@ -100,7 +119,7 @@ abstract class FocusIsleDatabase : RoomDatabase() {
                         FocusIsleDatabase::class.java,
                         "focusisle_demo_database"
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                         .build().also { DEMO_INSTANCE = it }
                 }
             } else {
@@ -110,7 +129,7 @@ abstract class FocusIsleDatabase : RoomDatabase() {
                         FocusIsleDatabase::class.java,
                         "focusisle_database"
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                         .build().also { INSTANCE = it }
                 }
             }
