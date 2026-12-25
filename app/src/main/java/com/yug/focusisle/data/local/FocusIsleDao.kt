@@ -6,6 +6,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
+import com.yug.focusisle.data.model.IslandProjectConfig
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -79,6 +81,50 @@ abstract class FocusIsleDao {
         limit: Int
     ): Flow<List<FocusSession>>
 
+    @Query("SELECT * FROM island_projects WHERE projectId = :id")
+    abstract fun observeProject(id: String): Flow<IslandProject?>
+
+    @Query("SELECT * FROM island_projects WHERE projectId = :id")
+    abstract suspend fun getProject(id: String): IslandProject?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM owned_island_objects WHERE itemId = :itemId)")
+    abstract suspend fun ownsItem(itemId: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertProject(project: IslandProject): Long
+
+    @Update
+    abstract suspend fun updateProject(project: IslandProject): Int
+
+    @Query("SELECT * FROM island_projects ORDER BY projectId")
+    abstract fun observeProjects(): Flow<List<IslandProject>>
+
+    @Query("SELECT * FROM island_projects")
+    abstract suspend fun projectSnapshot(): List<IslandProject>
+
+    @Query("UPDATE island_projects SET selected = 0 WHERE selected = 1")
+    protected abstract suspend fun deselectProjects()
+
+    // Selection and session starts serialize through Room, including after a process restart.
+    @Transaction
+    open suspend fun chooseProject(id: String): Boolean {
+        val spec = IslandProjectConfig.find(id) ?: return false
+        if (getActiveFocusSession() != null) return false
+        if (spec.itemId != null && !ownsItem(spec.itemId)) return false
+        val old = getProject(id)
+        if (old?.completedAt != null || old?.selected == true) return false
+        deselectProjects()
+        if (old == null) {
+            check(insertProject(IslandProject(id, selected = true)) != -1L)
+        } else {
+            check(updateProject(old.copy(selected = true)) == 1)
+        }
+        return true
+    }
+
+    @Query("DELETE FROM island_projects")
+    abstract suspend fun clearProjects()
+
     // 9. Record a completed session as one transaction.
     @Transaction
     open suspend fun recordCompletedSession(session: FocusSession): Boolean {
@@ -100,6 +146,15 @@ abstract class FocusIsleDao {
                 focusMinutes = session.durationMinutes,
                 newLevel = newLevel
             )
+            val rows = projectSnapshot()
+            val project = IslandProjectConfig.current(rows)
+            if (project != null) {
+                val advanced = IslandProjectConfig.advance(project, session)
+                if (advanced != project) {
+                    if (rows.isEmpty()) check(insertProject(advanced) != -1L)
+                    else check(updateProject(advanced) == 1)
+                }
+            }
             return true
         }
         return false

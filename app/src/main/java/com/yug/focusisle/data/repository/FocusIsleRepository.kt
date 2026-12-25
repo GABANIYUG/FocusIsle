@@ -3,6 +3,8 @@ package com.yug.focusisle.data.repository
 
 import com.yug.focusisle.data.local.FocusIsleDao
 import com.yug.focusisle.data.local.FocusSession
+import com.yug.focusisle.data.local.IslandProject
+import com.yug.focusisle.data.model.IslandProjectConfig
 import com.yug.focusisle.data.local.PlayerProfile
 import com.yug.focusisle.data.model.DailyFocusStats
 import com.yug.focusisle.data.model.FocusOptions
@@ -282,6 +284,15 @@ class FocusIsleRepository(
         )
         return dao.completeAndClearActiveSession(session)
     }
+
+    fun observeFirstLight(): Flow<IslandProject?> =
+        dao.observeProject(IslandProjectConfig.FIRST_LIGHT)
+
+    suspend fun startFirstLight(): Boolean = chooseProject(IslandProjectConfig.FIRST_LIGHT)
+
+    fun observeProjects(): Flow<List<IslandProject>> = dao.observeProjects()
+
+    suspend fun chooseProject(id: String): Boolean = dao.chooseProject(id)
 
     // Observe owned island objects.
     fun observeOwnedIslandObjects(): Flow<List<com.yug.focusisle.data.local.OwnedIslandObject>> {

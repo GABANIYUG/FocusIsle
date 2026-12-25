@@ -48,6 +48,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.ViewModelProvider
 import com.yug.focusisle.data.local.FocusIsleDatabase
 import com.yug.focusisle.data.local.FocusSession
+import com.yug.focusisle.data.local.IslandProject
+import com.yug.focusisle.data.model.IslandProjectConfig
 import com.yug.focusisle.data.repository.FocusIsleRepository
 import com.yug.focusisle.notification.FocusIsleNotificationHelper
 import com.yug.focusisle.ui.components.IslandProgressCard
@@ -193,6 +195,18 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
     val placedObjects by viewModel.placedObjects.collectAsState()
     val inventoryObjects by viewModel.inventoryObjects.collectAsState()
 
+    val projects by viewModel.projects.collectAsState()
+    val project = projects?.let { IslandProjectConfig.current(it) }
+    val lighthouse = projects?.find { it.projectId == IslandProjectConfig.FIRST_LIGHT }
+    val projectMessage by viewModel.projectMessage.collectAsState()
+    projectMessage?.let { message ->
+        AlertDialog(onDismissRequest = viewModel::dismissProjectMessage,
+            title = { Text("Island projects") }, text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissProjectMessage) { Text("OK") }
+            })
+    }
+
     val lastMinutes = playerProfile?.lastFocusMinutes
         ?.takeIf { it in com.yug.focusisle.data.model.FocusOptions.durations } ?: 25
     val goalMinutes = playerProfile?.dailyGoalMinutes ?: 60
@@ -319,6 +333,10 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                                 }
                             },
                             lastResult = lastResult,
+                            projects = projects,
+                            inventoryIds = ownedIslandObjects.map { it.itemId }.toSet(),
+                            onChooseProject = viewModel::chooseProject,
+                            onShop = { currentScreen = Screen.MainTab.Shop },
                             totalFocusMinutes = playerProfile?.totalFocusMinutes ?: 0,
                             islandLevel = playerProfile?.islandLevel ?: 1,
                             lastAcknowledgedLevel = playerProfile?.lastAcknowledgedLevel ?: 1,
@@ -379,6 +397,7 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                                 currentScreen = Screen.MainTab.Home
                             },
                             initialMinutes = lastMinutes,
+                            project = project,
                             goal = goalMinutes,
                             onGoal = viewModel::setDailyGoal,
                             onStartTimer = { minutes, intention ->
@@ -409,6 +428,8 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                         IslandBuilderScreen(
                             placedObjects = placedObjects,
                             inventoryObjects = inventoryObjects,
+                            beaconPower = lighthouse.power,
+                            rewards = projects.orEmpty().earnedProjects(),
                             islandLevel = playerProfile?.islandLevel ?: 1,
                             totalFocusMinutes = playerProfile?.totalFocusMinutes ?: 0,
                             onPlaceObject = { instanceId, x, y, onResult ->
@@ -452,7 +473,11 @@ fun HomeScreen(
     quickMinutes: Int = 25,
     onSettings: () -> Unit = {},
     onQuickStart: () -> Unit = {},
-    lastResult: FocusSession? = null
+    lastResult: FocusSession? = null,
+    projects: List<IslandProject>? = null,
+    inventoryIds: Set<String> = emptySet(),
+    onChooseProject: (String) -> Unit = {},
+    onShop: () -> Unit = {}
 ) {
     val showLevelUpBanner = islandLevel > lastAcknowledgedLevel
 
@@ -548,7 +573,13 @@ fun HomeScreen(
         // Keep the square landscape independent of the available screen height.
         Box(Modifier.widthIn(max = 500.dp).fillMaxWidth()
             .clickable(role = Role.Button, onClickLabel = "Edit island", onClick = onOpenBuilder)) {
-            IslandScene(placedObjects, islandLevel = islandLevel)
+            val lighthouse = projects?.find { it.projectId == IslandProjectConfig.FIRST_LIGHT }
+            IslandScene(placedObjects, islandLevel = islandLevel, beaconPower = lighthouse.power,
+                rewards = projects.orEmpty().earnedProjects(), hasSeed = totalFocusMinutes > 0)
+            lighthouse?.completedAt?.let { timestamp ->
+                // A separate touch target leaves the builder grid and the rest of the map intact.
+                PostcardButton(timestamp, Modifier.align(androidx.compose.ui.BiasAlignment(0.38f, 1f)))
+            }
         }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -587,6 +618,9 @@ fun HomeScreen(
                     Text("View last result · +${lastResult.sunlightEarned} Sunlight")
                 }
             }
+        }
+        projects?.let { rows ->
+            ProjectBoard(rows, inventoryIds, activeSession != null, sunlight, onChooseProject, onShop)
         }
         TextButton(onClick = onSettings) { Text("Focus settings") }
 

@@ -29,7 +29,7 @@ object IslandItemCatalog {
         IslandItemDefinition(
             itemId = "garden",
             name = "Flower Garden",
-            description = "Colorful blooming flowers to decorate your shores.",
+            description = "Unlock Butterfly Cove. Focus for 45 minutes to attract butterflies.",
             cost = 15,
             isUnique = false,
             category = "Nature",
@@ -51,7 +51,7 @@ object IslandItemCatalog {
         IslandItemDefinition(
             itemId = "library",
             name = "Knowledge Library",
-            description = "A quiet sanctuary dedicated to deep focus.",
+            description = "Unlock Reading Lights. Focus for 90 minutes to light the library windows.",
             cost = 60,
             isUnique = true,
             category = "Building",
@@ -62,7 +62,7 @@ object IslandItemCatalog {
         IslandItemDefinition(
             itemId = "lighthouse",
             name = "Guide Lighthouse",
-            description = "A majestic lighthouse illuminating the coast.",
+            description = "Unlock First Light. Focus for 60 minutes to guide the first ferry home.",
             cost = 120,
             isUnique = true,
             category = "Landmark",

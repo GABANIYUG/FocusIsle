@@ -98,7 +98,8 @@ class FocusIsleIntentionsTest {
                 old.version = 6
             }
             val db = Room.databaseBuilder(context, FocusIsleDatabase::class.java, name)
-                .addMigrations(FocusIsleDatabase.MIGRATION_6_7).build()
+                .addMigrations(FocusIsleDatabase.MIGRATION_6_7, FocusIsleDatabase.MIGRATION_7_8,
+                    FocusIsleDatabase.MIGRATION_8_9).build()
             try {
                 runBlocking {
                     val dao = db.focusIsleDao()
@@ -113,6 +114,7 @@ class FocusIsleIntentionsTest {
                     assertNull(old.reflection)
                     assertEquals("PAUSED", dao.getActiveFocusSession()?.status)
                     assertEquals(3, dao.getOwnedIslandObjectsSnapshot().single().gridX)
+                    assertNull(dao.getProject("first_light"))
                 }
             } finally {
                 db.close()

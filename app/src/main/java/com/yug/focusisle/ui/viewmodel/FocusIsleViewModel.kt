@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yug.focusisle.data.local.ActiveFocusSession
 import com.yug.focusisle.data.local.FocusSession
+import com.yug.focusisle.data.local.IslandProject
 import com.yug.focusisle.data.local.PlayerProfile
 import com.yug.focusisle.data.model.DailyFocusStats
 import com.yug.focusisle.data.model.WeeklyFocusStats
@@ -137,6 +138,33 @@ class FocusIsleViewModel(
     // One Room observer feeds both navigation and the timer.
     private val _activeSession = MutableStateFlow<ActiveFocusSession?>(null)
     val activeSession: StateFlow<ActiveFocusSession?> = _activeSession
+
+    val projects: StateFlow<List<IslandProject>?> = repository.observeProjects()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _projectMessage = MutableStateFlow<String?>(null)
+    val projectMessage: StateFlow<String?> = _projectMessage
+
+    fun dismissProjectMessage() {
+        _projectMessage.value = null
+    }
+
+    fun chooseProject(id: String) {
+        viewModelScope.launch {
+            try {
+                _projectMessage.value = null
+                val started = timerLock.withLock { repository.chooseProject(id) }
+                if (!started) {
+                    _projectMessage.value = "Check your project, inventory and timer. You can switch between sessions."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("FocusIsleProject", "Activation failed", error)
+                _projectMessage.value = "Couldn’t select this project. Try again."
+            }
+        }
+    }
 
     // Owned island objects.
     val ownedIslandObjects: StateFlow<List<com.yug.focusisle.data.local.OwnedIslandObject>> =

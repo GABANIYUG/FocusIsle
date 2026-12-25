@@ -23,6 +23,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.yug.focusisle.data.local.FocusSession
+import com.yug.focusisle.data.local.IslandProject
+import com.yug.focusisle.data.model.IslandProjectConfig
 import com.yug.focusisle.data.model.FocusOptions
 import com.yug.focusisle.ui.components.ExactAlarmSettingCard
 import com.yug.focusisle.ui.components.NotificationPermissionPromptDialog
@@ -111,7 +113,8 @@ fun FocusSessionScreen(
     onStartTimer: (Int, String?) -> Unit,
     initialMinutes: Int = 25,
     goal: Int = 60,
-    onGoal: (Int) -> Unit = {}
+    onGoal: (Int) -> Unit = {},
+    project: IslandProject? = null
 ) {
     var duration by rememberSaveable(initialMinutes) {
         mutableIntStateOf(initialMinutes.takeIf { it in FocusOptions.durations } ?: 25)
@@ -139,6 +142,14 @@ fun FocusSessionScreen(
                     Text("${tag ?: "Focus"} · $duration minutes", color = Pine,
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("Earn ${duration / 5} Sunlight on completion.", color = SecondaryInk)
+                    val spec = project?.let { IslandProjectConfig.find(it.projectId) }
+                    if (project != null && project.completedAt == null && spec != null) {
+                        val remaining = spec.goal - project.minutes
+                        Text(if (duration >= remaining)
+                            "This session will complete ${spec.title}."
+                            else "${spec.title} · ${remaining - duration} min will remain.",
+                            color = Pine, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
             TextButton(onClick = { settings = true }) { Text("Daily goal and alerts") }
@@ -179,10 +190,12 @@ fun FocusTimerScreen(
     val active by viewModel.activeSession.collectAsState()
     val initialized by viewModel.isInitialized.collectAsState()
     val completed by viewModel.completedSession.collectAsState()
+    val projects by viewModel.projects.collectAsState()
     val result = completed
     if (result != null) {
         key(result.sessionId) {
-            SessionResult(result, { answer -> viewModel.saveReflection(result.sessionId, answer) }, onHome)
+            SessionResult(result, { answer -> viewModel.saveReflection(result.sessionId, answer) },
+                onHome, project = projects?.find { it.lastSessionId == result.sessionId })
         }
         return
     }
@@ -229,7 +242,8 @@ fun FocusTimerScreen(
 fun SessionResult(
     result: FocusSession,
     onReflection: (String?) -> Unit,
-    onHome: () -> Unit
+    onHome: () -> Unit,
+    project: IslandProject? = null
 ) {
     var deadline by rememberSaveable(result.sessionId) { mutableLongStateOf(0L) }
     BackHandler {
@@ -252,6 +266,9 @@ fun SessionResult(
             Text("+${result.sunlightEarned} Sunlight", Modifier.padding(22.dp),
                 style = MaterialTheme.typography.headlineSmall, color = Pine,
                 fontWeight = FontWeight.Bold)
+        }
+        if (project != null && project.lastSessionId == result.sessionId) {
+            ProjectResult(project)
         }
         Text("Did you make progress?", color = Pine, fontWeight = FontWeight.Bold)
         Choices(FocusOptions.reflections + "Skip", result.reflection ?: "Skip") { label ->

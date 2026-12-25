@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.yug.focusisle.R
+import com.yug.focusisle.data.model.IslandProjectConfig as Projects
 import kotlin.math.sin
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -39,7 +40,7 @@ import kotlin.math.roundToInt
 private const val LAND = 0.72f
 private const val MARGIN = 0.14f
 
-private fun DrawScope.paintSprite(
+internal fun DrawScope.paintSprite(
     atlas: ImageBitmap, art: Illustration, left: Float, top: Float, side: Float,
     opacity: Float = 1f
 ) {
@@ -76,11 +77,14 @@ internal fun IslandMap(
     items: List<Piece>,
     modifier: Modifier = Modifier,
     level: Int = 1,
+    beaconPower: Float = 0f,
     selected: Piece? = null,
     moving: Boolean = false,
     candidate: Cell? = null,
     onSelect: ((Piece) -> Unit)? = null,
-    onCell: ((Cell) -> Unit)? = null
+    onCell: ((Cell) -> Unit)? = null,
+    rewards: Set<String> = emptySet(),
+    hasSeed: Boolean = false
 ) {
     val atlas = LocalAtlas.current ?: ImageBitmap.imageResource(R.drawable.fi_objects)
     // Read the glint phase in draw only, so the rest of the screen stays idle.
@@ -119,7 +123,14 @@ internal fun IslandMap(
     Box(
         modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp))
             .then(gestures).semantics {
-                contentDescription = "Island, level $level, ${visible.size} objects placed"
+                contentDescription = buildString {
+                    append("Island, level $level, ${visible.size} objects placed")
+                    if (beaconPower >= 1f) append(", first ferry offshore")
+                    if (Projects.GROVE in rewards) append(", palm grove")
+                    else if (hasSeed) append(", keepsake palm")
+                    if (Projects.COVE in rewards) append(", butterflies")
+                    if (Projects.READING in rewards) append(", reading lights")
+                }
             }
     ) {
         Image(painterResource(R.drawable.fi_coast), null,
@@ -136,6 +147,18 @@ internal fun IslandMap(
                 drawOval(Color(0x43283D15), Offset(x - span*0.36f,y-span*0.17f),
                     Size(span*0.80f,span*0.20f), alpha=alpha)
                 paintSprite(atlas, item.illustration, x-span/2f, y-span, span, alpha)
+                if (!moving && (
+                        (item.illustration == Illustration.Garden && Projects.COVE in rewards) ||
+                        (item.illustration == Illustration.Library && Projects.READING in rewards)
+                    )) {
+                    projectDetail(item.illustration, x-span/2f, y-span, span)
+                }
+                if (item.illustration == Illustration.Lighthouse && beaconPower > 0f && !moving) {
+                    // The lantern sits left of centre in slot four of fi_objects.
+                    val lens = Offset(x - span*.115f, y - span*.78f)
+                    val shore = if (x >= size.width/2f) size.width else 0f
+                    beacon(lens, Offset(shore, lens.y + step*.35f), step*.58f, beaconPower)
+                }
             }
 
             if (level >= 2) {
@@ -182,6 +205,9 @@ internal fun IslandMap(
                 }) {
                 paintSprite(atlas, Illustration.Lagoon,pad+6*step,pad+6*step,step*1.92f)
             }
+            projectShore(atlas, rewards, hasSeed,
+                garden = visible.any { it.illustration == Illustration.Garden },
+                library = visible.any { it.illustration == Illustration.Library })
             if (moving) {
                 drawRect(Color(0x19FFFFFF), Offset(pad,pad), Size(step*8,step*8))
                 for (i in 0..8) {
@@ -199,6 +225,8 @@ internal fun IslandMap(
                 }
                 drawObject(obj, c, if (moving && selected?.id == obj.id) 0.36f else 1f)
             }
+            // Outside the grid. A stored lighthouse never removes the earned ferry.
+            if (beaconPower >= 1f) ferry(Offset(size.width*.66f, size.height*.935f), size.width*.155f)
             if (moving && selected != null && candidate != null) {
                 val ok = fits(items,selected,candidate)
                 val target = point(candidate.x.toFloat(),candidate.y.toFloat())
@@ -229,11 +257,17 @@ fun IslandScene(
     isEditing: Boolean = false,
     selectedInventoryItem: OwnedIslandObject? = null,
     onCellClick: (Int, Int) -> Unit = { _, _ -> },
-    onPlacedObjectClick: (OwnedIslandObject) -> Unit = {}
+    onPlacedObjectClick: (OwnedIslandObject) -> Unit = {},
+    beaconPower: Float = 0f,
+    rewards: Set<String> = emptySet(),
+    hasSeed: Boolean = false
 ) {
     IslandMap(
         items = placedObjects.mapNotNull { it.asPiece() },
         level = islandLevel,
+        beaconPower = beaconPower,
+        rewards = rewards,
+        hasSeed = hasSeed,
         selected = selectedInventoryItem?.asPiece(),
         moving = isEditing && selectedInventoryItem != null,
         onSelect = if (!isEditing) null else { piece ->

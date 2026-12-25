@@ -11,6 +11,7 @@ import java.util.UUID
 object DebugDataSeeder {
 
     suspend fun loadCompleteDemoProfile(dao: FocusIsleDao) {
+        dao.clearProjects()
         dao.clearPlayerProfile()
         dao.clearFocusSessions()
         dao.clearOwnedObjects()
@@ -93,6 +94,7 @@ object DebugDataSeeder {
     }
 
     suspend fun resetDemoData(dao: FocusIsleDao) {
+        dao.clearProjects()
         dao.clearPlayerProfile()
         dao.clearFocusSessions()
         dao.clearOwnedObjects()

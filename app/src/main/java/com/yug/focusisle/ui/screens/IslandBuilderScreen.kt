@@ -31,7 +31,9 @@ fun IslandBuilderScreen(
     totalFocusMinutes: Int = 0,
     onPlaceObject: (String, Int, Int, (Boolean) -> Unit) -> Unit,
     onReturnToInventory: (String, (Boolean) -> Unit) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    beaconPower: Float = 0f,
+    rewards: Set<String> = emptySet()
 ) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -84,7 +86,8 @@ fun IslandBuilderScreen(
             }
             Box(Modifier.widthIn(max = 500.dp).fillMaxWidth()) {
                 IslandMap(
-                    items = placed, level = islandLevel, selected = piece,
+                    items = placed, level = islandLevel, selected = piece, beaconPower = beaconPower,
+                    rewards = rewards, hasSeed = totalFocusMinutes > 0,
                     moving = moving && piece != null, candidate = target,
                     onSelect = { select(it) },
                     onCell = { cell ->
