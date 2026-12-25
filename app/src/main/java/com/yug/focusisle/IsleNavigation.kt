@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,7 +119,8 @@ internal fun IslandHub(
             Text("My island", Modifier.weight(1f), color = ink, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.headlineMedium)
             Text("☀  $sunlight", Modifier.background(Color(0xFFFFEDBA), RoundedCornerShape(18.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp), color = Color(0xFF72460B),
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .semantics { contentDescription = "$sunlight Sunlight available" }, color = Color(0xFF72460B),
                 fontWeight = FontWeight.Bold)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -152,7 +155,9 @@ internal fun JournalPage(
                 if (compact) {
                     Box(Modifier.weight(1f)) {
                         TextButton(onClick = { expanded = true }) {
-                            Text("${journalPages.getValue(page)}  ▾", color = ink, fontWeight = FontWeight.Bold)
+                            Text("${journalPages.getValue(page)}  ▾",
+                                Modifier.semantics { contentDescription = "Choose Journal page, ${journalPages.getValue(page)}" },
+                                color = ink, fontWeight = FontWeight.Bold)
                         }
                         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                             journalPages.forEach { (target, label) ->

@@ -73,12 +73,13 @@ private fun WeekPlot(days: List<DailyFocusStats>, selected: Long, select: (Long)
             val chosen = id == selected
             val today = day.date == days.last().date
             val name = day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-            val barColor = if (chosen) accentGreen else Color(0xFF9AC5AA)
+            val barColor = if (chosen) accentGreen else Color(0xFF5D8872)
             val slot = modifier.clip(RoundedCornerShape(10.dp))
                 .background(if (chosen) leaf else Color.Transparent)
-                .selectable(selected = chosen, onClick = { select(id) })
+                .selectable(selected = chosen, role = Role.RadioButton, onClick = { select(id) })
                 .semantics(mergeDescendants = true) {
-                    stateDescription = if (today) "Today, $num minutes" else "$num minutes"
+                    stateDescription = if (today) "Today, $num minutes" else
+                        day.date.format(DateTimeFormatter.ofPattern("d MMMM")) + ", $num minutes"
                 }
             if (horizontal) {
                 Row(slot.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),

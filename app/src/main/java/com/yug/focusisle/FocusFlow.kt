@@ -18,6 +18,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,6 +100,8 @@ internal fun FocusPreferences(goal: Int, onGoal: (Int) -> Unit, close: () -> Uni
                         NotificationSettingCard(onRequestPermission = { prompt = true })
                     }
                     ExactAlarmSettingCard()
+                    HorizontalDivider()
+                    MotionSetting()
                     HorizontalDivider()
                     PrivacyPanel()
                 }
@@ -202,13 +206,21 @@ fun FocusSessionScreen(
 }
 
 @Composable
-private fun ClockFace(millis: Long, caption: String) {
+internal fun ClockFace(millis: Long, caption: String) {
     val seconds = (millis.coerceAtLeast(0L) + 999L) / 1_000L
     Surface(Modifier.fillMaxWidth(), color = Mint, shape = RoundedCornerShape(30.dp)) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("%02d:%02d".format(seconds / 60L, seconds % 60L),
+            val minutes = seconds / 60L
+            val rest = seconds % 60L
+            val spoken = listOfNotNull(
+                if (minutes > 0L) "$minutes " + (if (minutes == 1L) "minute" else "minutes") else null,
+                if (rest > 0L || minutes == 0L) "$rest " + (if (rest == 1L) "second" else "seconds") else null
+            ).joinToString(" ")
+            // Read on demand. A live region here would interrupt the user's work every second.
+            Text("%02d:%02d".format(minutes, rest),
+                modifier = Modifier.clearAndSetSemantics { contentDescription = "$spoken remaining" },
                 color = Pine, fontWeight = FontWeight.Bold,
                 fontSize = (54f / LocalDensity.current.fontScale.coerceAtLeast(1f)).sp,
                 maxLines = 1)

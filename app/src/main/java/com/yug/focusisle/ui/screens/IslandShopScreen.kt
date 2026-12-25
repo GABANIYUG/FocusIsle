@@ -35,8 +35,11 @@ fun IslandShopScreen(
     }
 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val animate = com.yug.focusisle.LocalIslandMotion.current.animate
     LaunchedEffect(feedbackMessage) {
-        if (feedbackMessage != null) list.animateScrollToItem(0)
+        if (feedbackMessage != null) {
+            if (animate) list.animateScrollToItem(0) else list.scrollToItem(0)
+        }
     }
     IslandArt {
         LazyColumn(
@@ -137,7 +140,7 @@ fun IslandShopScreen(
                     enabled = !isProcessing,
                     onClick = { selectedItemForPurchase = null }
                 ) {
-                    Text("Cancel", color = Color.Gray)
+                    Text("Cancel", color = Color(0xFF425C50))
                 }
             }
         )

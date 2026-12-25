@@ -8,6 +8,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.core.view.WindowCompat
 import java.time.Instant
 import java.time.LocalDate
@@ -119,7 +122,7 @@ class MainActivity : ComponentActivity() {
         // 4. Display the application.
         setContent {
             FocusIsleTheme(darkTheme = false, dynamicColor = false) {
-                FocusIsleApp(viewModel, database)
+                MotionPreferences { FocusIsleApp(viewModel, database) }
             }
         }
     }
@@ -443,11 +446,12 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("FocusIsle", Modifier.weight(1f).then(debugGesture),
+            Text("FocusIsle", Modifier.weight(1f).then(debugGesture).semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium,
                 color = Color(0xFF183F34), fontWeight = FontWeight.Bold)
             Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFFFFEDBA)) {
-                Text("☀  $sunlight", Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                Text("☀  $sunlight", Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "$sunlight Sunlight available" },
                     color = Color(0xFF72460B), fontWeight = FontWeight.Bold)
             }
         }
@@ -665,7 +669,8 @@ fun FocusHistoryScreen(
                             Text("Completed at $time", fontSize = 14.sp, color = Color(0xFF53685B))
                         }
                         Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFF0C3)) {
-                            Text("☀ +${session.sunlightEarned}", Modifier.padding(10.dp),
+                            Text("☀ +${session.sunlightEarned}", Modifier.padding(10.dp)
+                                .semantics { contentDescription = "${session.sunlightEarned} Sunlight earned" },
                                 color = Color(0xFF72460B), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }

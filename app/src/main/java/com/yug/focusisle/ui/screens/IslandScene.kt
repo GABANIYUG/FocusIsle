@@ -88,7 +88,7 @@ internal fun IslandMap(
 ) {
     val atlas = LocalAtlas.current ?: ImageBitmap.imageResource(R.drawable.fi_objects)
     // Read the glint phase in draw only, so the rest of the screen stays idle.
-    val phase = if (level >= 5) {
+    val phase = if (level >= 5 && com.yug.focusisle.LocalIslandMotion.current.animate && !moving) {
         rememberInfiniteTransition(label = "Sea").animateFloat(
             initialValue = 0f, targetValue = 6.2831855f,
             animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing)),
@@ -238,11 +238,11 @@ internal fun IslandMap(
                     target,area,style=Stroke(2.dp.toPx()))
             }
         }
-        if (phase != null) Canvas(Modifier.matchParentSize()) {
+        if (level >= 5) Canvas(Modifier.matchParentSize()) {
             for ((x,y) in listOf(0.065f to 0.30f, 0.91f to 0.95f, 0.07f to 0.81f,
                     0.63f to 0.033f, 0.32f to 0.95f, 0.97f to 0.48f)) {
                 val p = Offset(size.width*x,size.height*y)
-                val r = size.width * (0.007f + 0.004f*sin(phase.value + x*17f))
+                val r = size.width * (0.007f + 0.004f*sin((phase?.value ?: 0f) + x*17f))
                 drawLine(Color.White, p-Offset(r,0f),p+Offset(r,0f),1.dp.toPx())
                 drawLine(Color.White, p-Offset(0f,r),p+Offset(0f,r),1.dp.toPx())
             }
