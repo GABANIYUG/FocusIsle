@@ -35,8 +35,11 @@ fun IslandShopScreen(
     }
 
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val animate = com.yug.focusisle.LocalIslandMotion.current.animate
     LaunchedEffect(feedbackMessage) {
-        if (feedbackMessage != null) list.animateScrollToItem(0)
+        if (feedbackMessage != null) {
+            if (animate) list.animateScrollToItem(0) else list.scrollToItem(0)
+        }
     }
     IslandArt {
         LazyColumn(
@@ -47,6 +50,9 @@ fun IslandShopScreen(
         ) {
             item(key = "shop_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Back to island")
+                    }
                     Text("Island shop", style = MaterialTheme.typography.headlineMedium,
                         color = Color(0xFF183F34), fontWeight = FontWeight.Bold)
                     Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFEDBA)) {
@@ -134,7 +140,7 @@ fun IslandShopScreen(
                     enabled = !isProcessing,
                     onClick = { selectedItemForPurchase = null }
                 ) {
-                    Text("Cancel", color = Color.Gray)
+                    Text("Cancel", color = Color(0xFF425C50))
                 }
             }
         )

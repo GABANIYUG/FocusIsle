@@ -62,12 +62,24 @@ class FocusIsleLayoutTest {
 
     @Test fun durationPickerKeepsTheActionVisible() {
         var chosen = 0
-        compact { FocusSessionScreen(onBack = {}, onStartTimer = { chosen = it }) }
+        var intention: String? = null
+        compact {
+            FocusSessionScreen(onBack = {}, onStartTimer = { minutes, tag ->
+                chosen = minutes
+                intention = tag
+            })
+        }
+        ui.onNodeWithText("Study").performScrollTo().performClick()
         ui.onNodeWithText("Begin Focus").assertIsDisplayed()
         ui.onNodeWithText("45 min").performScrollTo().performClick()
+        ui.onNodeWithText("Daily goal and alerts").performScrollTo().performClick()
         ui.onNodeWithText("Exact alarms", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Done").performClick()
         ui.onNodeWithText("Begin Focus").assertIsDisplayed().performClick()
-        ui.runOnIdle { assertEquals(45, chosen) }
+        ui.runOnIdle {
+            assertEquals(45, chosen)
+            assertEquals("Study", intention)
+        }
     }
 
     @Test fun tallestDayCanBeSelectedForDetails() {

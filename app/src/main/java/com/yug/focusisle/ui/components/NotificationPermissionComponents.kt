@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.yug.focusisle.notification.FocusIsleNotificationHelper
 import com.yug.focusisle.notification.FocusSessionAlarmScheduler
+import androidx.core.net.toUri
 
 private fun notificationsOn(context: Context): Boolean {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return false
@@ -122,16 +122,26 @@ fun NotificationSettingCard(onRequestPermission: () -> Unit) {
 @Composable
 fun ExactAlarmSettingCard() {
     val context = LocalContext.current
-    var enabled by remember { mutableStateOf(FocusSessionAlarmScheduler.canScheduleExactAlarms(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        enabled = FocusSessionAlarmScheduler.canScheduleExactAlarms(context)
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        AccessPanel(
-            title = "Exact alarms", enabled = enabled,
-            offText = "Allow precise timing for background alerts. You can still start a session without it.",
-            settingsIntent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                Uri.parse("package:${context.packageName}"))
+
+    var enabled by remember {
+        mutableStateOf(
+            FocusSessionAlarmScheduler.canScheduleExactAlarms(context)
         )
     }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        enabled =
+            FocusSessionAlarmScheduler.canScheduleExactAlarms(context)
+    }
+
+    AccessPanel(
+        title = "Exact alarms",
+        enabled = enabled,
+        offText = "Allow precise timing for background alerts. " +
+                "You can still start a session without it.",
+        settingsIntent = Intent(
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            "package:${context.packageName}".toUri()
+        )
+    )
 }

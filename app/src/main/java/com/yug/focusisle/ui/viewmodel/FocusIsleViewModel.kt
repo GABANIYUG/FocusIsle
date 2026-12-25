@@ -7,13 +7,21 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.yug.focusisle.data.local.ActiveFocusSession
 import com.yug.focusisle.data.local.FocusSession
+import com.yug.focusisle.data.local.IslandProject
 import com.yug.focusisle.data.local.PlayerProfile
 import com.yug.focusisle.data.model.DailyFocusStats
 import com.yug.focusisle.data.model.WeeklyFocusStats
 import com.yug.focusisle.data.repository.FocusIsleRepository
 import com.yug.focusisle.notification.FocusIsleNotificationHelper
 import com.yug.focusisle.notification.FocusSessionAlarmScheduler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,26 +32,48 @@ import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.util.UUID
 
-class FocusIsleViewModel(
-    private val repository: FocusIsleRepository,
-    private val context: Context? = null,
-    private val timeProvider: () -> Long = { SystemClock.elapsedRealtime() },
-    private val bootCountProvider: () -> Int = {
-        if (context != null) {
-            try {
-                android.provider.Settings.Global.getInt(
-                    context.contentResolver,
-                    android.provider.Settings.Global.BOOT_COUNT,
-                    0
-                )
-            } catch (_: Exception) {
-                0
-            }
-        } else {
-            0
+// Retain only the application context, even if a caller passes an Activity.
+private class TimerPlatform(context: Context?) {
+    private val app = context?.applicationContext
+
+    fun schedule(session: ActiveFocusSession) {
+        val deadline = session.deadlineElapsedRealtime ?: return
+        app?.let {
+            FocusSessionAlarmScheduler.scheduleCompletionAlarm(
+                it, session.sessionId, session.durationMinutes, deadline
+            )
         }
     }
+
+    fun cancel(id: String) {
+        app?.let { FocusSessionAlarmScheduler.cancelCompletionAlarm(it, id) }
+    }
+
+    fun notifyCompletion(session: FocusSession) {
+        app?.let {
+            FocusIsleNotificationHelper.showCompletionNotification(
+                it, session.durationMinutes, session.sunlightEarned
+            )
+        }
+    }
+}
+
+private fun bootReader(context: Context?): () -> Int {
+    val resolver = context?.applicationContext?.contentResolver ?: return { 0 }
+    return {
+        android.provider.Settings.Global.getInt(
+            resolver, android.provider.Settings.Global.BOOT_COUNT, 0
+        )
+    }
+}
+
+class FocusIsleViewModel(
+    private val repository: FocusIsleRepository,
+    context: Context? = null,
+    private val timeProvider: () -> Long = { SystemClock.elapsedRealtime() },
+    private val bootCountProvider: () -> Int = bootReader(context)
 ) : ViewModel() {
+    private val platform = TimerPlatform(context)
 
     // Player information.
     val playerProfile: StateFlow<PlayerProfile?> =
@@ -105,14 +135,36 @@ class FocusIsleViewModel(
                 initialValue = emptyList()
             )
 
-    // Active focus session.
-    val activeSession: StateFlow<ActiveFocusSession?> =
-        repository.observeActiveFocusSession()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = null
-            )
+    // One Room observer feeds both navigation and the timer.
+    private val _activeSession = MutableStateFlow<ActiveFocusSession?>(null)
+    val activeSession: StateFlow<ActiveFocusSession?> = _activeSession
+
+    val projects: StateFlow<List<IslandProject>?> = repository.observeProjects()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _projectMessage = MutableStateFlow<String?>(null)
+    val projectMessage: StateFlow<String?> = _projectMessage
+
+    fun dismissProjectMessage() {
+        _projectMessage.value = null
+    }
+
+    fun chooseProject(id: String) {
+        viewModelScope.launch {
+            try {
+                _projectMessage.value = null
+                val started = timerLock.withLock { repository.chooseProject(id) }
+                if (!started) {
+                    _projectMessage.value = "Check your project, inventory and timer. You can switch between sessions."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("FocusIsleProject", "Activation failed", error)
+                _projectMessage.value = "Couldn’t select this project. Try again."
+            }
+        }
+    }
 
     // Owned island objects.
     val ownedIslandObjects: StateFlow<List<com.yug.focusisle.data.local.OwnedIslandObject>> =
@@ -154,7 +206,16 @@ class FocusIsleViewModel(
     private val _isInitialized = MutableStateFlow(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized
 
-    private val initializationMutex = Mutex()
+    private val timerLock = Mutex()
+    private var ticker: Job? = null
+    private var observer: Job? = null
+    private var visible = true
+    private var trackedId: String? = null
+
+    private val _timerError = MutableStateFlow<String?>(null)
+    val timerError: StateFlow<String?> = _timerError
+    private val _completedSession = MutableStateFlow<FocusSession?>(null)
+    val completedSession: StateFlow<FocusSession?> = _completedSession
 
     // Timer UI State flows
     private val _remainingMillis = MutableStateFlow(0L)
@@ -170,224 +231,258 @@ class FocusIsleViewModel(
     val isComplete: StateFlow<Boolean> = _isComplete
 
     init {
-        viewModelScope.launch {
-            try {
-                initializationMutex.withLock {
-                    repository.ensurePlayerProfile()
-                    recoverActiveSession()
-                    _isInitialized.value = true
-                }
-            } catch (_: Exception) {
-                // Database closed or coroutine scope cancelled in test environment
-            }
-        }
+        timerAction { ensureReady() }
+        watchSession()
+    }
 
-        // Ticker coroutine to check deadline expiration and update remaining time in memory
-        viewModelScope.launch {
+    private fun reportFailure(error: Exception) {
+        if (error is CancellationException) throw error
+        android.util.Log.e("FocusIsleTimer", "Could not sync the focus timer", error)
+        _timerError.value = "Couldn’t sync the timer. Retry to check the saved session."
+    }
+
+    private fun watchSession() {
+        if (observer?.isActive == true) return
+        observer = viewModelScope.launch {
             try {
-                while (true) {
-                    val session = repository.getActiveFocusSession()
-                    if (session != null) {
-                        val currentBoot = bootCountProvider()
-                        if (session.bootCount != currentBoot) {
-                            repository.resetActiveFocusSession(session.sessionId)
-                            if (context != null) {
-                                FocusSessionAlarmScheduler.cancelCompletionAlarm(context, session.sessionId)
-                            }
-                        } else if (session.status == "RUNNING" && session.deadlineElapsedRealtime != null) {
-                            val now = timeProvider()
-                            val remaining = session.deadlineElapsedRealtime - now
-                            if (remaining <= 0L) {
-                                val completed = repository.completeActiveSessionSafely(
-                                    session.durationMinutes,
-                                    session.sessionId,
-                                    session.bootCount,
-                                    now
-                                )
-                                if (completed && context != null) {
-                                    FocusSessionAlarmScheduler.cancelCompletionAlarm(context, session.sessionId)
-                                    val sunlightEarned = session.durationMinutes / 5
-                                    FocusIsleNotificationHelper.showCompletionNotification(
-                                        context,
-                                        session.durationMinutes,
-                                        sunlightEarned
-                                    )
-                                }
-                                _isComplete.value = true
-                                _isRunning.value = false
-                                _remainingMillis.value = 0L
-                            } else {
-                                _remainingMillis.value = remaining
-                                _isRunning.value = true
-                                _isPaused.value = false
-                                _isComplete.value = false
-                            }
-                        } else if (session.status == "PAUSED") {
-                            _isRunning.value = false
-                            _isPaused.value = true
-                            _isComplete.value = false
-                            _remainingMillis.value = session.remainingMillis
-                        }
-                    } else {
-                        _isRunning.value = false
-                        _isPaused.value = false
+                repository.observeActiveFocusSession().distinctUntilChanged().collect { row ->
+                    // A queued emission can be older than a button action. Re-read under
+                    // the lock only if the observed row differs from the displayed state.
+                    runLocked {
+                        if (row != _activeSession.value) reconcile()
                     }
-                    delay(250L)
                 }
-            } catch (_: Exception) {
-                // Ignore cancellation / database close in test environment
+            } catch (error: Exception) {
+                reportFailure(error)
             }
         }
     }
 
-    suspend fun recoverActiveSession() {
-        val session = repository.getActiveFocusSession() ?: return
-        val currentBoot = bootCountProvider()
+    private suspend fun runLocked(action: suspend () -> Unit) {
+        try {
+            timerLock.withLock { action() }
+        } catch (error: Exception) {
+            reportFailure(error)
+        }
+    }
 
-        if (session.bootCount != currentBoot) {
-            repository.resetActiveFocusSession(session.sessionId)
-            if (context != null) {
-                FocusSessionAlarmScheduler.cancelCompletionAlarm(context, session.sessionId)
+    private fun timerAction(action: suspend () -> Unit) {
+        viewModelScope.launch { runLocked(action) }
+    }
+
+    private suspend fun ensureReady() {
+        if (_isInitialized.value) return
+        repository.ensurePlayerProfile()
+        reconcile(reschedule = true)
+        _isInitialized.value = true
+    }
+
+    private suspend fun recover() {
+        if (_isInitialized.value) reconcile(reschedule = true) else ensureReady()
+        _timerError.value = null
+    }
+
+    suspend fun recoverActiveSession() = withContext(Dispatchers.Main.immediate) {
+        timerLock.withLock { recover() }
+    }
+
+    fun onHostResumed(restoredId: String? = null) {
+        visible = true
+        watchSession()
+        timerAction {
+            // Only look up the specific session the previous Activity was tracking.
+            if (trackedId == null && _completedSession.value == null) trackedId = restoredId
+            recover()
+        }
+    }
+
+    fun onHostStopped() {
+        visible = false
+        ticker?.cancel()
+        ticker = null
+    }
+
+    fun retryTimerSync() {
+        watchSession()
+        timerAction { recover() }
+    }
+
+    fun dismissTimerError() {
+        _timerError.value = null
+    }
+
+    private fun display(row: ActiveFocusSession?, left: Long, result: FocusSession? = null) {
+        ticker?.cancel()
+        ticker = null
+        _activeSession.value = row
+        _remainingMillis.value = left.coerceAtLeast(0L)
+        _isPaused.value = row?.status == "PAUSED"
+        _isRunning.value = row?.status == "RUNNING"
+        _completedSession.value = result
+        _isComplete.value = result != null
+    }
+
+    // All writes are serialized in this ViewModel. The Room transaction is the
+    // final authority when the receiver, a second ViewModel or recovery competes.
+    private suspend fun reconcile(reschedule: Boolean = false) {
+        val row = repository.getActiveFocusSession()
+        if (row == null) {
+            val id = trackedId
+            val result = if (id == null) {
+                _completedSession.value
+            } else {
+                repository.completedSessionById(id)
             }
+            trackedId = null
+            display(null, 0L, result)
             return
         }
 
-        if (session.status == "RUNNING" && session.deadlineElapsedRealtime != null) {
-            val now = timeProvider()
-            val remaining = session.deadlineElapsedRealtime - now
-            if (remaining <= 0L) {
-                val completed = repository.completeActiveSessionSafely(
-                    session.durationMinutes,
-                    session.sessionId,
-                    session.bootCount,
-                    now
-                )
-                if (completed && context != null) {
-                    FocusSessionAlarmScheduler.cancelCompletionAlarm(context, session.sessionId)
-                    val sunlightEarned = session.durationMinutes / 5
-                    FocusIsleNotificationHelper.showCompletionNotification(
-                        context,
-                        session.durationMinutes,
-                        sunlightEarned
-                    )
-                }
-                _isComplete.value = true
+        trackedId = row.sessionId
+        val boot = bootCountProvider()
+        if (row.bootCount != boot) {
+            if (repository.resetActiveFocusSession(row.sessionId)) {
+                trackedId = null
+                display(null, 0L)
+                platform.cancel(row.sessionId)
             } else {
-                _remainingMillis.value = remaining
-                _isRunning.value = true
-                if (context != null) {
-                    FocusSessionAlarmScheduler.scheduleCompletionAlarm(
-                        context,
-                        session.sessionId,
-                        session.durationMinutes,
-                        session.deadlineElapsedRealtime
-                    )
-                }
+                // The receiver may have removed the row before our reset.
+                display(null, 0L, repository.completedSessionById(row.sessionId))
             }
-        } else if (session.status == "PAUSED") {
-            _remainingMillis.value = session.remainingMillis
-            _isPaused.value = true
-            if (context != null) {
-                FocusSessionAlarmScheduler.cancelCompletionAlarm(context, session.sessionId)
+            return
+        }
+        if (row.status == "PAUSED") {
+            display(row, row.remainingMillis)
+            if (reschedule) platform.cancel(row.sessionId)
+            return
+        }
+        check(row.status == "RUNNING")
+        val deadline = checkNotNull(row.deadlineElapsedRealtime)
+        val now = timeProvider()
+        if (deadline > now) {
+            display(row, deadline - now)
+            if (visible) startTicker(deadline)
+            if (reschedule) platform.schedule(row)
+            return
+        }
+
+        val won = repository.completeActiveSessionSafely(
+            row.durationMinutes, row.sessionId, boot, now
+        )
+        val result = repository.completedSessionById(row.sessionId)
+        if (result == null) {
+            // A pause or reset can beat the completion transaction. No reward UI.
+            val latest = repository.getActiveFocusSession()
+            if (latest == null) {
+                trackedId = null
+                display(null, 0L)
+            } else {
+                check(latest != row) { "Expired session was not committed" }
+                // Reconcile the new row in a separate turn after releasing the lock.
+                timerAction { reconcile() }
+            }
+            return
+        }
+        trackedId = null
+        display(null, 0L, result)
+        if (won) {
+            platform.cancel(row.sessionId)
+            platform.notifyCompletion(result)
+        }
+    }
+
+    private fun startTicker(deadline: Long) {
+        ticker = viewModelScope.launch {
+            while (isActive) {
+                val left = deadline - timeProvider()
+                if (left <= 0L) {
+                    // A separate job owns the transaction. Stopping the display or
+                    // receiving Room invalidation must never cancel that transaction.
+                    timerAction { reconcile() }
+                    return@launch
+                }
+                _remainingMillis.value = left
+                // The UI rounds up to whole seconds. Wake at the next visible change.
+                delay((left - 1L) % 1_000L + 1L)
             }
         }
     }
 
-    fun startFocusSession(durationMinutes: Int) {
-        if (durationMinutes <= 0) return
-        viewModelScope.launch {
-            while (!_isInitialized.value) {
-                delay(10L)
-            }
-            if (repository.getActiveFocusSession() != null) return@launch
+    fun startFocusSession(durationMinutes: Int) = startFocusSession(durationMinutes) {}
 
-            val sessionId = UUID.randomUUID().toString()
-            val totalMillis = durationMinutes * 60_000L
-            val deadline = timeProvider() + totalMillis
-            val bootCount = bootCountProvider()
+    fun setDailyGoal(minutes: Int) {
+        timerAction { repository.setDailyGoal(minutes) }
+    }
 
-            val started = repository.startActiveFocusSession(
-                sessionId = sessionId,
-                durationMinutes = durationMinutes,
-                deadlineElapsedRealtime = deadline,
-                remainingMillis = totalMillis,
-                bootCount = bootCount
-            )
-            if (started) {
-                if (context != null) {
-                    FocusSessionAlarmScheduler.scheduleCompletionAlarm(
-                        context,
-                        sessionId,
-                        durationMinutes,
-                        deadline
-                    )
+    fun saveReflection(sessionId: String, answer: String?) {
+        timerAction {
+            if (repository.saveReflection(sessionId, answer)) {
+                val result = _completedSession.value
+                if (result?.sessionId == sessionId) {
+                    _completedSession.value = result.copy(reflection = answer)
                 }
-                _remainingMillis.value = totalMillis
-                _isRunning.value = true
-                _isPaused.value = false
-                _isComplete.value = false
             }
+        }
+    }
+
+    fun startFocusSession(durationMinutes: Int, onReady: (Int) -> Unit) =
+        startFocusSession(durationMinutes, null, onReady)
+
+    fun startFocusSession(durationMinutes: Int, intention: String?, onReady: (Int) -> Unit) {
+        if (durationMinutes <= 0) return
+        timerAction {
+            ensureReady()
+            val id = UUID.randomUUID().toString()
+            val total = durationMinutes * 60_000L
+            val started = repository.startActiveFocusSession(
+                id, durationMinutes, timeProvider() + total, total, bootCountProvider(), intention
+            )
+            if (started) trackedId = id
+            reconcile(reschedule = true)
+            _activeSession.value?.let { onReady(it.durationMinutes) }
         }
     }
 
     fun pauseFocusSession() {
-        viewModelScope.launch {
-            val session = repository.getActiveFocusSession() ?: return@launch
-            if (session.status != "RUNNING") return@launch
-
-            val deadline = session.deadlineElapsedRealtime ?: timeProvider()
-            val remaining = maxOf(deadline - timeProvider(), 0L)
-            val paused = repository.pauseActiveFocusSession(session.sessionId, remaining)
-            if (paused) {
-                if (context != null) {
-                    FocusSessionAlarmScheduler.cancelCompletionAlarm(context, session.sessionId)
-                }
-                _remainingMillis.value = remaining
-                _isRunning.value = false
-                _isPaused.value = true
+        val id = _activeSession.value?.sessionId ?: return
+        timerAction {
+            val row = repository.getActiveFocusSession()
+            if (row != null && row.sessionId == id && row.status == "RUNNING" &&
+                row.bootCount == bootCountProvider()
+            ) {
+                val left = checkNotNull(row.deadlineElapsedRealtime) - timeProvider()
+                // A late pause must not strand a zero-length paused session.
+                if (left > 0L) repository.pauseActiveFocusSession(id, left)
             }
+            reconcile(reschedule = true)
         }
     }
 
     fun resumeFocusSession() {
-        viewModelScope.launch {
-            val session = repository.getActiveFocusSession() ?: return@launch
-            if (session.status != "PAUSED") return@launch
-
-            val remaining = session.remainingMillis
-            val deadline = timeProvider() + remaining
-            val resumed = repository.resumeActiveFocusSession(session.sessionId, deadline)
-            if (resumed) {
-                if (context != null) {
-                    FocusSessionAlarmScheduler.scheduleCompletionAlarm(
-                        context,
-                        session.sessionId,
-                        session.durationMinutes,
-                        deadline
-                    )
-                }
-                _remainingMillis.value = remaining
-                _isRunning.value = true
-                _isPaused.value = false
+        val id = _activeSession.value?.sessionId ?: return
+        timerAction {
+            val row = repository.getActiveFocusSession()
+            if (row != null && row.sessionId == id && row.status == "PAUSED" &&
+                row.bootCount == bootCountProvider()
+            ) {
+                repository.resumeActiveFocusSession(id, timeProvider() + row.remainingMillis)
             }
+            reconcile(reschedule = true)
         }
     }
 
-    fun resetFocusSession() {
-        viewModelScope.launch {
-            val session = repository.getActiveFocusSession()
-            if (session != null) {
-                repository.resetActiveFocusSession(session.sessionId)
-                if (context != null) {
-                    FocusSessionAlarmScheduler.cancelCompletionAlarm(context, session.sessionId)
-                }
-            } else {
-                repository.resetActiveFocusSession()
+    fun resetFocusSession() = resetFocusSession {}
+
+    fun resetFocusSession(onReset: () -> Unit) {
+        val id = _activeSession.value?.sessionId ?: return
+        timerAction {
+            if (repository.resetActiveFocusSession(id)) {
+                trackedId = null
+                display(null, 0L)
+                platform.cancel(id)
+                onReset()
             }
-            _remainingMillis.value = 0L
-            _isRunning.value = false
-            _isPaused.value = false
-            _isComplete.value = false
+            reconcile()
         }
     }
 
@@ -425,69 +520,31 @@ class FocusIsleViewModel(
         }
     }
 
-    // Called when the timer finishes successfully.
+    // A delayed callback cannot create a reward for a reset or unrelated session.
     fun completeFocusSession(durationMinutes: Int, sessionId: String) {
         if (durationMinutes <= 0 || sessionId.isBlank()) return
-
-        viewModelScope.launch {
-            val session = repository.getActiveFocusSession()
-            if (session != null && session.sessionId == sessionId) {
-                repository.completeActiveSessionSafely(
-                    durationMinutes,
-                    sessionId,
-                    session.bootCount,
-                    timeProvider()
-                )
-            } else {
-                repository.completeFocusSession(durationMinutes, sessionId)
+        timerAction {
+            val row = repository.getActiveFocusSession() ?: return@timerAction
+            if (row.sessionId == sessionId && row.durationMinutes == durationMinutes) {
+                reconcile()
             }
-            if (context != null) {
-                FocusSessionAlarmScheduler.cancelCompletionAlarm(context, sessionId)
-            }
-            _remainingMillis.value = 0L
-            _isRunning.value = false
-            _isPaused.value = false
-            _isComplete.value = true
         }
     }
 }
 
-// Factory to create the ViewModel with its repository.
 class FocusIsleViewModelFactory(
     private val repository: FocusIsleRepository,
-    private val context: Context? = null,
+    context: Context? = null,
     private val timeProvider: () -> Long = { SystemClock.elapsedRealtime() },
-    private val bootCountProvider: () -> Int = {
-        if (context != null) {
-            try {
-                android.provider.Settings.Global.getInt(
-                    context.contentResolver,
-                    android.provider.Settings.Global.BOOT_COUNT,
-                    0
-                )
-            } catch (_: Exception) {
-                0
-            }
-        } else {
-            0
-        }
-    }
+    private val bootCountProvider: () -> Int = bootReader(context)
 ) : ViewModelProvider.Factory {
+    private val app = context?.applicationContext
 
-    override fun <T : ViewModel> create(
-        modelClass: Class<T>
-    ): T {
-
-        if (modelClass.isAssignableFrom(
-                FocusIsleViewModel::class.java
-            )
-        ) {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(FocusIsleViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return FocusIsleViewModel(repository, context, timeProvider, bootCountProvider) as T
+            return FocusIsleViewModel(repository, app, timeProvider, bootCountProvider) as T
         }
-
-        throw IllegalArgumentException(
-            "Unknown ViewModel class: ${modelClass.name}"
-        )
+        throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
 }

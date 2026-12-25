@@ -6,6 +6,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
+import com.yug.focusisle.data.model.IslandProjectConfig
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -79,6 +81,50 @@ abstract class FocusIsleDao {
         limit: Int
     ): Flow<List<FocusSession>>
 
+    @Query("SELECT * FROM island_projects WHERE projectId = :id")
+    abstract fun observeProject(id: String): Flow<IslandProject?>
+
+    @Query("SELECT * FROM island_projects WHERE projectId = :id")
+    abstract suspend fun getProject(id: String): IslandProject?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM owned_island_objects WHERE itemId = :itemId)")
+    abstract suspend fun ownsItem(itemId: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertProject(project: IslandProject): Long
+
+    @Update
+    abstract suspend fun updateProject(project: IslandProject): Int
+
+    @Query("SELECT * FROM island_projects ORDER BY projectId")
+    abstract fun observeProjects(): Flow<List<IslandProject>>
+
+    @Query("SELECT * FROM island_projects")
+    abstract suspend fun projectSnapshot(): List<IslandProject>
+
+    @Query("UPDATE island_projects SET selected = 0 WHERE selected = 1")
+    protected abstract suspend fun deselectProjects()
+
+    // Selection and session starts serialize through Room, including after a process restart.
+    @Transaction
+    open suspend fun chooseProject(id: String): Boolean {
+        val spec = IslandProjectConfig.find(id) ?: return false
+        if (getActiveFocusSession() != null) return false
+        if (spec.itemId != null && !ownsItem(spec.itemId)) return false
+        val old = getProject(id)
+        if (old?.completedAt != null || old?.selected == true) return false
+        deselectProjects()
+        if (old == null) {
+            check(insertProject(IslandProject(id, selected = true)) != -1L)
+        } else {
+            check(updateProject(old.copy(selected = true)) == 1)
+        }
+        return true
+    }
+
+    @Query("DELETE FROM island_projects")
+    abstract suspend fun clearProjects()
+
     // 9. Record a completed session as one transaction.
     @Transaction
     open suspend fun recordCompletedSession(session: FocusSession): Boolean {
@@ -100,6 +146,15 @@ abstract class FocusIsleDao {
                 focusMinutes = session.durationMinutes,
                 newLevel = newLevel
             )
+            val rows = projectSnapshot()
+            val project = IslandProjectConfig.current(rows)
+            if (project != null) {
+                val advanced = IslandProjectConfig.advance(project, session)
+                if (advanced != project) {
+                    if (rows.isEmpty()) check(insertProject(advanced) != -1L)
+                    else check(updateProject(advanced) == 1)
+                }
+            }
             return true
         }
         return false
@@ -113,6 +168,30 @@ abstract class FocusIsleDao {
     @Query("SELECT * FROM active_focus_sessions WHERE id = 1")
     abstract suspend fun getActiveFocusSession(): ActiveFocusSession?
 
+    @Query("SELECT * FROM focus_sessions WHERE sessionId = :sessionId LIMIT 1")
+    abstract suspend fun completedSessionById(sessionId: String): FocusSession?
+
+    // id = 1 is the single active slot. A second start must never replace it.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertActiveIfEmpty(session: ActiveFocusSession): Long
+
+    @Query("UPDATE player_profile SET dailyGoalMinutes = :minutes WHERE id = 1")
+    abstract suspend fun updateDailyGoal(minutes: Int): Int
+
+    @Query("UPDATE player_profile SET lastFocusMinutes = :minutes WHERE id = 1")
+    abstract suspend fun rememberDuration(minutes: Int): Int
+
+    @Query("UPDATE focus_sessions SET reflection = :answer WHERE sessionId = :sessionId")
+    abstract suspend fun updateReflection(sessionId: String, answer: String?): Int
+
+    @Transaction
+    open suspend fun startWithPreferences(session: ActiveFocusSession): Boolean {
+        if (insertActiveIfEmpty(session) == -1L) return false
+        insertDefaultProfile(PlayerProfile())
+        check(rememberDuration(session.durationMinutes) == 1)
+        return true
+    }
+
     // 12. Insert or replace active focus session.
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsertActiveFocusSession(session: ActiveFocusSession)
@@ -124,8 +203,10 @@ abstract class FocusIsleDao {
     // 14. Complete session and clear active session atomically.
     @Transaction
     open suspend fun completeAndClearActiveSession(session: FocusSession): Boolean {
-        val recorded = recordCompletedSession(session)
-        deleteActiveFocusSession()
+        val active = getActiveFocusSession() ?: return false
+        if (active.sessionId != session.sessionId) return false
+        val recorded = recordCompletedSession(session.copy(intention = active.intention))
+        deleteActiveSessionConditionally(active.sessionId)
         return recorded
     }
 
@@ -151,10 +232,13 @@ abstract class FocusIsleDao {
         val active = getActiveFocusSession() ?: return false
         if (active.sessionId != session.sessionId) return false
         if (active.status != "RUNNING") return false
+        if (active.durationMinutes != session.durationMinutes) return false
+        if (session.sunlightEarned != active.durationMinutes / 5) return false
         if (active.bootCount != expectedBootCount) return false
         if (active.deadlineElapsedRealtime == null || active.deadlineElapsedRealtime > currentElapsedRealtime) return false
 
-        val recorded = recordCompletedSession(session)
+        // The persisted intention is authoritative even when the receiver wins.
+        val recorded = recordCompletedSession(session.copy(intention = active.intention))
         deleteActiveSessionConditionally(session.sessionId)
         return recorded
     }

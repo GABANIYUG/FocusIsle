@@ -23,6 +23,8 @@ data class FocusSession(
 
     val sunlightEarned: Int,
 
-    val completedAt: Long
+    val completedAt: Long,
+    val intention: String? = null,
+    val reflection: String? = null
 
 )

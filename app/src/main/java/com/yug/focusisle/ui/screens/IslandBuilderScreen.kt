@@ -31,10 +31,13 @@ fun IslandBuilderScreen(
     totalFocusMinutes: Int = 0,
     onPlaceObject: (String, Int, Int, (Boolean) -> Unit) -> Unit,
     onReturnToInventory: (String, (Boolean) -> Unit) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    beaconPower: Float = 0f,
+    rewards: Set<String> = emptySet()
 ) {
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val animate = com.yug.focusisle.LocalIslandMotion.current.animate
     val placed = placedObjects.mapNotNull { it.asPiece() }
     val inventory = inventoryObjects.mapNotNull { it.asPiece() }
     var selection by rememberSaveable { mutableStateOf<String?>(null) }
@@ -58,7 +61,9 @@ fun IslandBuilderScreen(
         clear()
         selection = item.id
         moving = item.cell == null
-        scope.launch { scroll.animateScrollTo(0) }
+        scope.launch {
+            if (animate) scroll.animateScrollTo(0) else scroll.scrollTo(0)
+        }
     }
 
     fun back() {
@@ -84,7 +89,8 @@ fun IslandBuilderScreen(
             }
             Box(Modifier.widthIn(max = 500.dp).fillMaxWidth()) {
                 IslandMap(
-                    items = placed, level = islandLevel, selected = piece,
+                    items = placed, level = islandLevel, selected = piece, beaconPower = beaconPower,
+                    rewards = rewards, hasSeed = totalFocusMinutes > 0,
                     moving = moving && piece != null, candidate = target,
                     onSelect = { select(it) },
                     onCell = { cell ->
@@ -195,7 +201,7 @@ fun IslandBuilderScreen(
             // Provide an alternative to tapping the small objects on the map.
             if (placed.isNotEmpty()) {
                 var showList by rememberSaveable { mutableStateOf(false) }
-                OutlinedButton(onClick = { showList = !showList }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { showList = !showList }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (showList) "Hide placed items" else "Manage placed items (${placed.size})")
                 }
                 if (showList) {

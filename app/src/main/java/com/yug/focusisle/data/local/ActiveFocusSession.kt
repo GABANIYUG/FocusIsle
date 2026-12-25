@@ -13,5 +13,6 @@ data class ActiveFocusSession(
     val deadlineElapsedRealtime: Long?,
     val remainingMillis: Long,
     val bootCount: Int,
-    val createdAtEpochMillis: Long
+    val createdAtEpochMillis: Long,
+    val intention: String? = null
 )

@@ -6,17 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.heading
 import androidx.core.view.WindowCompat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -30,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -53,16 +51,35 @@ import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.ViewModelProvider
 import com.yug.focusisle.data.local.FocusIsleDatabase
 import com.yug.focusisle.data.local.FocusSession
+import com.yug.focusisle.data.local.IslandProject
+import com.yug.focusisle.data.model.IslandProjectConfig
 import com.yug.focusisle.data.repository.FocusIsleRepository
 import com.yug.focusisle.notification.FocusIsleNotificationHelper
-import com.yug.focusisle.ui.components.ExactAlarmSettingCard
-import com.yug.focusisle.ui.components.IslandProgressCard
-import com.yug.focusisle.ui.components.NotificationPermissionPromptDialog
-import com.yug.focusisle.ui.components.NotificationSettingCard
 import com.yug.focusisle.ui.viewmodel.FocusIsleViewModel
 import com.yug.focusisle.ui.viewmodel.FocusIsleViewModelFactory
 
 class MainActivity : ComponentActivity() {
+    private lateinit var focusModel: FocusIsleViewModel
+    private var restoredTimerId: String? = null
+
+    override fun onResume() {
+        super.onResume()
+        focusModel.onHostResumed(restoredTimerId)
+        restoredTimerId = null
+    }
+
+    override fun onStop() {
+        focusModel.onHostStopped()
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        val id = focusModel.activeSession.value?.sessionId
+            ?: focusModel.completedSession.value?.sessionId
+            ?: restoredTimerId
+        outState.putString("focusisle.trackedSession", id)
+        super.onSaveInstanceState(outState)
+    }
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,10 +116,13 @@ class MainActivity : ComponentActivity() {
             factory
         )[FocusIsleViewModel::class.java]
 
+        focusModel = viewModel
+        restoredTimerId = savedInstanceState?.getString("focusisle.trackedSession")
+
         // 4. Display the application.
         setContent {
             FocusIsleTheme(darkTheme = false, dynamicColor = false) {
-                FocusIsleApp(viewModel, database)
+                MotionPreferences { FocusIsleApp(viewModel, database) }
             }
         }
     }
@@ -111,6 +131,8 @@ class MainActivity : ComponentActivity() {
 sealed interface Screen {
     sealed interface MainTab : Screen {
         data object Home : MainTab
+        data object Island : MainTab
+        data object Postcards : MainTab
         data object History : MainTab
         data object Insights : MainTab
         data object Shop : MainTab
@@ -121,36 +143,44 @@ sealed interface Screen {
     data object DebugTools : Screen
 }
 
-val ScreenSaver = Saver<Screen, String>(
-    save = { screen ->
-        when (screen) {
-            Screen.MainTab.Home -> "home"
-            Screen.MainTab.History -> "history"
-            Screen.MainTab.Insights -> "insights"
-            Screen.MainTab.Shop -> "shop"
-            Screen.FocusSession -> "focus_session"
-            is Screen.FocusTimer -> "focus_timer:${screen.durationMinutes}"
-            Screen.IslandBuilder -> "island_builder"
-            Screen.DebugTools -> "debug_tools"
-        }
-    },
-    restore = { route ->
-        when {
-            route == "home" -> Screen.MainTab.Home
-            route == "history" -> Screen.MainTab.History
-            route == "insights" -> Screen.MainTab.Insights
-            route == "shop" -> Screen.MainTab.Shop
-            route == "focus_session" -> Screen.FocusSession
-            route == "island_builder" -> Screen.IslandBuilder
-            route == "debug_tools" -> Screen.DebugTools
-            route.startsWith("focus_timer:") -> {
-                val minutes = route.substringAfter("focus_timer:").toIntOrNull() ?: 25
-                Screen.FocusTimer(minutes)
-            }
-            else -> Screen.MainTab.Home
-        }
-    }
-)
+// Keep existing route strings so saved activity state survives an upgrade.
+internal fun Screen.route(): String = when (this) {
+    Screen.MainTab.Home -> "home"
+    Screen.MainTab.Island -> "island"
+    Screen.MainTab.History -> "history"
+    Screen.MainTab.Insights -> "insights"
+    Screen.MainTab.Postcards -> "postcards"
+    Screen.MainTab.Shop -> "shop"
+    Screen.FocusSession -> "focus_session"
+    is Screen.FocusTimer -> "focus_timer:$durationMinutes"
+    Screen.IslandBuilder -> "island_builder"
+    Screen.DebugTools -> "debug_tools"
+}
+
+internal fun restoreScreen(route: String): Screen = when (route) {
+    "island" -> Screen.MainTab.Island
+    "history" -> Screen.MainTab.History
+    "insights" -> Screen.MainTab.Insights
+    "postcards" -> Screen.MainTab.Postcards
+    "shop" -> Screen.MainTab.Shop
+    "focus_session" -> Screen.FocusSession
+    "island_builder" -> Screen.IslandBuilder
+    "debug_tools" -> Screen.DebugTools
+    else -> if (route.startsWith("focus_timer:")) {
+        val duration = route.substringAfter(':').toIntOrNull()
+        Screen.FocusTimer(duration?.takeIf { it > 0 } ?: 25)
+    } else Screen.MainTab.Home
+}
+
+val ScreenSaver = Saver<Screen, String>(save = { it.route() }, restore = { restoreScreen(it) })
+
+internal fun focusDestination(minutes: Int?): Screen =
+    minutes?.let { Screen.FocusTimer(it) } ?: Screen.FocusSession
+
+internal fun parentOf(screen: Screen): Screen.MainTab = when (screen) {
+    Screen.MainTab.Shop, Screen.IslandBuilder -> Screen.MainTab.Island
+    else -> Screen.MainTab.Home
+}
 
 @Composable
 fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
@@ -162,8 +192,15 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
 
     val tabState = rememberSaveableStateHolder()
     val isDebug = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    BackHandler(enabled = currentScreen != Screen.MainTab.Home && currentScreen != Screen.IslandBuilder) {
-        currentScreen = if (currentScreen is Screen.FocusTimer) Screen.FocusSession else Screen.MainTab.Home
+    val screenNow = currentScreen
+    val mainTab = screenNow as? Screen.MainTab
+    var journalRoute by rememberSaveable { mutableStateOf("insights") }
+    LaunchedEffect(screenNow, isDebug) {
+        if (mainTab != null && mainTab.isJournal()) journalRoute = mainTab.route()
+        if (screenNow == Screen.DebugTools && !isDebug) currentScreen = Screen.MainTab.Home
+    }
+    BackHandler(enabled = screenNow != Screen.MainTab.Home && screenNow != Screen.IslandBuilder) {
+        currentScreen = parentOf(screenNow)
     }
 
     // Observe database values through the ViewModel.
@@ -177,99 +214,92 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
     val placedObjects by viewModel.placedObjects.collectAsState()
     val inventoryObjects by viewModel.inventoryObjects.collectAsState()
 
-    val isMainTab = currentScreen is Screen.MainTab
+    val projects by viewModel.projects.collectAsState()
+    val project = projects?.let { IslandProjectConfig.current(it) }
+    val lighthouse = projects?.find { it.projectId == IslandProjectConfig.FIRST_LIGHT }
+    val projectMessage by viewModel.projectMessage.collectAsState()
+    projectMessage?.let { message ->
+        AlertDialog(onDismissRequest = viewModel::dismissProjectMessage,
+            title = { Text("Island projects") }, text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissProjectMessage) { Text("OK") }
+            })
+    }
+
+    val lastMinutes = playerProfile?.lastFocusMinutes
+        ?.takeIf { it in com.yug.focusisle.data.model.FocusOptions.durations } ?: 25
+    val goalMinutes = playerProfile?.dailyGoalMinutes ?: 60
+    val lastResult by viewModel.completedSession.collectAsState()
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    if (settingsOpen) FocusPreferences(goalMinutes, viewModel::setDailyGoal) { settingsOpen = false }
+
+    val timerError by viewModel.timerError.collectAsState()
+    timerError?.let { message ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissTimerError,
+            title = { Text("Timer needs attention") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.retryTimerSync() }) { Text("Retry") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissTimerError) { Text("Close") }
+            }
+        )
+    }
+
+    val openFocus: () -> Unit = { currentScreen = focusDestination(activeSession?.durationMinutes) }
+    // A restored session can arrive from Room just after the setup page opens.
+    LaunchedEffect(screenNow, activeSession?.sessionId) {
+        if (currentScreen == Screen.FocusSession && activeSession != null) openFocus()
+    }
 
     Scaffold(
         containerColor = Color(0xFFF7F5EC),
         bottomBar = {
-            if (isMainTab) {
-                NavigationBar(
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF304D38)
-                ) {
-                    NavigationBarItem(
-                        selected = currentScreen == Screen.MainTab.Home,
-                        onClick = { currentScreen = Screen.MainTab.Home },
-                        icon = { Icon(painterResource(R.drawable.fi_nav_home), contentDescription = null) },
-                        label = { Text("Home") },
-                        colors = NavigationBarItemDefaults.colors(
-                            unselectedIconColor = Color(0xFF53695E),
-                            unselectedTextColor = Color(0xFF53695E),
-                            selectedIconColor = Color(0xFF304D38),
-                            selectedTextColor = Color(0xFF304D38),
-                            indicatorColor = Color(0xFFDCEBDD)
-                        )
-                    )
-                    NavigationBarItem(
-                        selected = currentScreen == Screen.MainTab.History,
-                        onClick = { currentScreen = Screen.MainTab.History },
-                        icon = { Icon(painterResource(R.drawable.fi_nav_history), contentDescription = null) },
-                        label = { Text("History") },
-                        colors = NavigationBarItemDefaults.colors(
-                            unselectedIconColor = Color(0xFF53695E),
-                            unselectedTextColor = Color(0xFF53695E),
-                            selectedIconColor = Color(0xFF304D38),
-                            selectedTextColor = Color(0xFF304D38),
-                            indicatorColor = Color(0xFFDCEBDD)
-                        )
-                    )
-                    NavigationBarItem(
-                        selected = currentScreen == Screen.MainTab.Insights,
-                        onClick = { currentScreen = Screen.MainTab.Insights },
-                        icon = { Icon(painterResource(R.drawable.fi_nav_insights), contentDescription = null) },
-                        label = { Text("Insights") },
-                        colors = NavigationBarItemDefaults.colors(
-                            unselectedIconColor = Color(0xFF53695E),
-                            unselectedTextColor = Color(0xFF53695E),
-                            selectedIconColor = Color(0xFF304D38),
-                            selectedTextColor = Color(0xFF304D38),
-                            indicatorColor = Color(0xFFDCEBDD)
-                        )
-                    )
-                    NavigationBarItem(
-                        selected = currentScreen == Screen.MainTab.Shop,
-                        onClick = { currentScreen = Screen.MainTab.Shop },
-                        icon = { Icon(painterResource(R.drawable.fi_nav_shop), contentDescription = null) },
-                        label = { Text("Shop") },
-                        colors = NavigationBarItemDefaults.colors(
-                            unselectedIconColor = Color(0xFF53695E),
-                            unselectedTextColor = Color(0xFF53695E),
-                            selectedIconColor = Color(0xFF304D38),
-                            selectedTextColor = Color(0xFF304D38),
-                            indicatorColor = Color(0xFFDCEBDD)
-                        )
-                    )
-                }
+            if (mainTab != null) {
+                IsleNavigation(mainTab, onFocus = openFocus,
+                    onHome = { currentScreen = Screen.MainTab.Home },
+                    onIsland = { currentScreen = Screen.MainTab.Island },
+                    onJournal = {
+                        val saved = restoreScreen(journalRoute) as? Screen.MainTab
+                        currentScreen = saved?.takeIf { it.isJournal() } ?: Screen.MainTab.Insights
+                    })
             }
         }
     ) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
-            val stateKey = when (currentScreen) {
-                Screen.MainTab.Home -> "home"
-                Screen.MainTab.History -> "history"
-                Screen.MainTab.Insights -> "insights"
-                Screen.MainTab.Shop -> "shop"
+            val stateKey = when (screenNow) {
+                is Screen.MainTab -> screenNow.route()
                 Screen.FocusSession -> "durations"
                 Screen.IslandBuilder -> "builder"
                 Screen.DebugTools -> "tools"
                 is Screen.FocusTimer -> "timer"
             }
             tabState.SaveableStateProvider(stateKey) {
-                when (val screen = currentScreen) {
+                when (val screen = screenNow) {
                     is Screen.MainTab.Home -> {
                         HomeScreen(
-                            onStartFocus = {
-                                currentScreen = activeSession?.let { Screen.FocusTimer(it.durationMinutes) }
-                                    ?: Screen.FocusSession
-                            },
-                            onOpenBuilder = {
-                                currentScreen = Screen.IslandBuilder
-                            },
+                            onStartFocus = openFocus,
+                            onOpenBuilder = { currentScreen = Screen.MainTab.Island },
                             onOpenDebugTools = {
                                 if (isDebug) currentScreen = Screen.DebugTools
                             },
                             sunlight = playerProfile?.sunlight ?: 0,
                             todayFocusMinutes = todayFocusMinutes,
+                            dailyGoal = goalMinutes,
+                            quickMinutes = lastMinutes,
+                            onSettings = { settingsOpen = true },
+                            onQuickStart = {
+                                viewModel.startFocusSession(lastMinutes) { actual ->
+                                    if (currentScreen == Screen.MainTab.Home) {
+                                        currentScreen = Screen.FocusTimer(actual)
+                                    }
+                                }
+                            },
+                            lastResult = lastResult,
+                            projects = projects,
+                            onPostcards = { currentScreen = Screen.MainTab.Postcards },
                             totalFocusMinutes = playerProfile?.totalFocusMinutes ?: 0,
                             islandLevel = playerProfile?.islandLevel ?: 1,
                             lastAcknowledgedLevel = playerProfile?.lastAcknowledgedLevel ?: 1,
@@ -283,30 +313,29 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                             placedObjects = placedObjects
                         )
                     }
-                    is Screen.MainTab.History -> {
-                        FocusHistoryScreen(
-                            sessions = recentFocusSessions,
-                            onBack = {
-                                currentScreen = Screen.MainTab.Home
-                            },
-                            onStartFocus = {
-                                currentScreen = activeSession?.let { Screen.FocusTimer(it.durationMinutes) }
-                                    ?: Screen.FocusSession
-                            }
+                    Screen.MainTab.Island -> {
+                        IslandHub(
+                            placedObjects, playerProfile?.islandLevel ?: 1, playerProfile?.totalFocusMinutes ?: 0,
+                            playerProfile?.sunlight ?: 0, projects, ownedIslandObjects.map { it.itemId }.toSet(),
+                            activeSession != null, viewModel::chooseProject,
+                            onBuilder = { currentScreen = Screen.IslandBuilder },
+                            onShop = { currentScreen = Screen.MainTab.Shop },
+                            onPostcards = { currentScreen = Screen.MainTab.Postcards }
                         )
                     }
-                    is Screen.MainTab.Insights -> {
-                        FocusStatisticsScreen(
-                            todayStats = todayFocusStats,
-                            weeklyStats = weeklyFocusStats,
-                            onBack = {
-                                currentScreen = Screen.MainTab.Home
-                            },
-                            onStartFocus = {
-                                currentScreen = activeSession?.let { Screen.FocusTimer(it.durationMinutes) }
-                                    ?: Screen.FocusSession
+                    Screen.MainTab.Insights, Screen.MainTab.History, Screen.MainTab.Postcards -> {
+                        JournalPage(
+                            page = screen as Screen.MainTab,
+                            navigate = { currentScreen = it },
+                            settings = { settingsOpen = true }
+                        ) {
+                            when (screen) {
+                                Screen.MainTab.Insights -> FocusStatisticsScreen(
+                                    todayFocusStats, weeklyFocusStats, {}, openFocus)
+                                Screen.MainTab.History -> FocusHistoryScreen(recentFocusSessions, {}, openFocus)
+                                else -> PostcardShelf(projects) { currentScreen = Screen.MainTab.Island }
                             }
-                        )
+                        }
                     }
                     is Screen.MainTab.Shop -> {
                         IslandShopScreen(
@@ -315,13 +344,8 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                             onBuyItem = { itemId, onResult ->
                                 viewModel.buyIslandItem(itemId, onResult)
                             },
-                            onBack = {
-                                currentScreen = Screen.MainTab.Home
-                            },
-                            onStartFocus = {
-                                currentScreen = activeSession?.let { Screen.FocusTimer(it.durationMinutes) }
-                                    ?: Screen.FocusSession
-                            }
+                            onBack = { currentScreen = Screen.MainTab.Island },
+                            onStartFocus = openFocus
                         )
                     }
                     is Screen.FocusSession -> {
@@ -329,10 +353,21 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                             onBack = {
                                 currentScreen = Screen.MainTab.Home
                             },
-                            onStartTimer = { minutes ->
+                            initialMinutes = lastMinutes,
+                            project = project,
+                            goal = goalMinutes,
+                            onGoal = viewModel::setDailyGoal,
+                            onStartTimer = { minutes, intention ->
                                 val running = activeSession
-                                if (running == null) viewModel.startFocusSession(minutes)
-                                currentScreen = Screen.FocusTimer(running?.durationMinutes ?: minutes)
+                                if (running != null) {
+                                    currentScreen = Screen.FocusTimer(running.durationMinutes)
+                                } else {
+                                    viewModel.startFocusSession(minutes, intention) { actualMinutes ->
+                                        if (currentScreen == Screen.FocusSession) {
+                                            currentScreen = Screen.FocusTimer(actualMinutes)
+                                        }
+                                    }
+                                }
                             }
                         )
                     }
@@ -342,13 +377,16 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                             onBack = {
                                 currentScreen = Screen.FocusSession
                             },
-                            viewModel = viewModel
+                            viewModel = viewModel,
+                            onHome = { currentScreen = Screen.MainTab.Home }
                         )
                     }
                     is Screen.IslandBuilder -> {
                         IslandBuilderScreen(
                             placedObjects = placedObjects,
                             inventoryObjects = inventoryObjects,
+                            beaconPower = lighthouse.power,
+                            rewards = projects.orEmpty().earnedProjects(),
                             islandLevel = playerProfile?.islandLevel ?: 1,
                             totalFocusMinutes = playerProfile?.totalFocusMinutes ?: 0,
                             onPlaceObject = { instanceId, x, y, onResult ->
@@ -357,9 +395,7 @@ fun FocusIsleApp(viewModel: FocusIsleViewModel, database: FocusIsleDatabase) {
                             onReturnToInventory = { instanceId, onResult ->
                                 viewModel.returnToInventory(instanceId, onResult)
                             },
-                            onBack = {
-                                currentScreen = Screen.MainTab.Home
-                            }
+                            onBack = { currentScreen = Screen.MainTab.Island }
                         )
                     }
                     is Screen.DebugTools -> {
@@ -387,7 +423,14 @@ fun HomeScreen(
     onAcknowledgeLevelUp: (Int) -> Unit,
     activeSession: com.yug.focusisle.data.local.ActiveFocusSession?,
     onResumeSession: (Int) -> Unit,
-    placedObjects: List<com.yug.focusisle.data.local.OwnedIslandObject>
+    placedObjects: List<com.yug.focusisle.data.local.OwnedIslandObject>,
+    dailyGoal: Int = 60,
+    quickMinutes: Int = 25,
+    onSettings: () -> Unit = {},
+    onQuickStart: () -> Unit = {},
+    lastResult: FocusSession? = null,
+    projects: List<IslandProject>? = null,
+    onPostcards: () -> Unit = {}
 ) {
     val showLevelUpBanner = islandLevel > lastAcknowledgedLevel
 
@@ -403,11 +446,12 @@ fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("FocusIsle", Modifier.weight(1f).then(debugGesture),
+            Text("FocusIsle", Modifier.weight(1f).then(debugGesture).semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium,
                 color = Color(0xFF183F34), fontWeight = FontWeight.Bold)
             Surface(shape = RoundedCornerShape(22.dp), color = Color(0xFFFFEDBA)) {
-                Text("☀  $sunlight", Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                Text("☀  $sunlight", Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "$sunlight Sunlight available" },
                     color = Color(0xFF72460B), fontWeight = FontWeight.Bold)
             }
         }
@@ -462,13 +506,13 @@ fun HomeScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = "ACTIVE SESSION",
+                            text = if (activeSession.status == "PAUSED") "PAUSED" else "ACTIVE SESSION",
                             fontSize = 12.sp,
                             color = Color(0xFF805C20),
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${activeSession.durationMinutes} min session in progress",
+                            text = "${activeSession.intention ?: "Focus"} · ${activeSession.durationMinutes} min",
                             fontSize = 16.sp,
                             color = Color(0xFF304D38),
                             fontWeight = FontWeight.Bold
@@ -482,14 +526,34 @@ fun HomeScreen(
 
         // Keep the square landscape independent of the available screen height.
         Box(Modifier.widthIn(max = 500.dp).fillMaxWidth()
-            .clickable(role = Role.Button, onClickLabel = "Edit island", onClick = onOpenBuilder)) {
-            IslandScene(placedObjects, islandLevel = islandLevel)
+            .clickable(role = Role.Button, onClickLabel = "View island", onClick = onOpenBuilder)) {
+            val lighthouse = projects?.find { it.projectId == IslandProjectConfig.FIRST_LIGHT }
+            IslandScene(placedObjects, islandLevel = islandLevel, beaconPower = lighthouse.power,
+                rewards = projects.orEmpty().earnedProjects(), hasSeed = totalFocusMinutes > 0)
+            lighthouse?.completedAt?.let { timestamp ->
+                // A separate touch target leaves the builder grid and the rest of the map intact.
+                PostcardButton(timestamp, Modifier.align(androidx.compose.ui.BiasAlignment(0.38f, 1f)))
+            }
         }
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("$todayFocusMinutes min today", Modifier.weight(1f), fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold, color = Color(0xFF183F34))
-            TextButton(onClick = onOpenBuilder) { Text("Edit island", color = Color(0xFF24634E)) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val summary = if (dailyGoal > 0) "$todayFocusMinutes / $dailyGoal min today"
+                    else "$todayFocusMinutes min today"
+                Text(summary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF183F34))
+                if (dailyGoal > 0) {
+                    LinearProgressIndicator(
+                        progress = { (todayFocusMinutes.toFloat() / dailyGoal).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(), color = Color(0xFF24634E),
+                        trackColor = Color(0xFFD6E5D7)
+                    )
+                    if (todayFocusMinutes >= dailyGoal) {
+                        Text("Daily goal reached", color = Color(0xFF24634E), fontSize = 14.sp)
+                    }
+                }
+            }
+            TextButton(onClick = onOpenBuilder) { Text("View island", color = Color(0xFF24634E)) }
         }
         Button(onClick = onStartFocus,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -498,234 +562,19 @@ fun HomeScreen(
                 fontWeight = FontWeight.Bold, fontSize = 17.sp)
         }
 
-        // Island Progress Card
-        IslandProgressCard(
-            totalFocusMinutes = totalFocusMinutes,
-            islandLevel = islandLevel
-        )
-
-    }
-}
-
-@Composable
-fun FocusSessionScreen(
-    onBack: () -> Unit,
-    onStartTimer: (Int) -> Unit
-) {
-
-    var selectedMinutes by rememberSaveable {
-        mutableIntStateOf(25)
-    }
-
-    var showNotificationDialog by rememberSaveable { mutableStateOf(false) }
-
-    var permissionRevision by remember { mutableIntStateOf(0) }
-    if (showNotificationDialog) {
-        NotificationPermissionPromptDialog(
-            onDismiss = { showNotificationDialog = false },
-            onPermissionResult = { permissionRevision++ }
-        )
-    }
-    // The button is measured first. The content above it always has its own scroll viewport.
-    Column(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            TextButton(onClick = onBack) { Text("Back to island") }
-            Text("Choose your focus time", style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold, color = Color(0xFF183F34))
-            Text("Every focused minute helps your island grow.", color = Color(0xFF50695D))
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val columns = if (maxWidth >= 320.dp * LocalDensity.current.fontScale) 4 else 2
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (options in listOf(15,25,45,60).chunked(columns)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (option in options) {
-                                val chosen = selectedMinutes == option
-                                Surface(
-                                    onClick = { selectedMinutes = option },
-                                    modifier = Modifier.weight(1f).heightIn(min = 50.dp)
-                                        .semantics { selected = chosen },
-                                    color = if (chosen) Color(0xFF24634E) else Color.White,
-                                    shape = RoundedCornerShape(15.dp)
-                                ) {
-                                    Box(Modifier.padding(6.dp), contentAlignment = Alignment.Center) {
-                                        Text("$option min", fontWeight = FontWeight.SemiBold,
-                                            textAlign = TextAlign.Center, fontSize = 15.sp,
-                                            color = if (chosen) Color.White else Color(0xFF183F34))
-                                    }
-                                }
-                            }
-                        }
-                    }
+        if (activeSession == null) {
+            OutlinedButton(onClick = onQuickStart,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Quick start · $quickMinutes min")
+            }
+            if (lastResult != null) {
+                TextButton(onClick = { onResumeSession(lastResult.durationMinutes) }) {
+                    Text("View last result · +${lastResult.sunlightEarned} Sunlight")
                 }
             }
-            Surface(color = Color(0xFFE1EEDF), shape = RoundedCornerShape(24.dp)) {
-                Column(Modifier.fillMaxWidth().padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("$selectedMinutes min", style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold, color = Color(0xFF183F34))
-                    Text("Earn ${selectedMinutes / 5} Sunlight on completion",
-                        textAlign = TextAlign.Center, color = Color(0xFF355A44))
-                }
-            }
-            androidx.compose.runtime.key(permissionRevision) {
-                NotificationSettingCard(onRequestPermission = { showNotificationDialog = true })
-            }
-            ExactAlarmSettingCard()
         }
-        Button(
-            onClick = { onStartTimer(selectedMinutes) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)
-                .heightIn(min = 56.dp),
-            shape = RoundedCornerShape(18.dp)
-        ) { Text("Begin Focus", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-    }
-}
-
-@Composable
-fun FocusTimerScreen(
-    durationMinutes: Int,
-    onBack: () -> Unit,
-    viewModel: FocusIsleViewModel
-) {
-    val remainingMillis by viewModel.remainingMillis.collectAsState()
-    val isRunning by viewModel.isRunning.collectAsState()
-    val isPaused by viewModel.isPaused.collectAsState()
-    val isComplete by viewModel.isComplete.collectAsState()
-
-    // Begin Focus owns the start action. A restored destination only observes the timer.
-    val displaySeconds = (remainingMillis.coerceAtLeast(0L) + 999L) / 1_000L
-    val minutes = displaySeconds / 60L
-    val seconds = displaySeconds % 60L
-    val timerText = if (isComplete || isPaused || isRunning) "%02d:%02d".format(minutes, seconds) else "—"
-
-    Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp).padding(top = 6.dp, bottom = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
-        ) {
-            TextButton(
-                onClick = onBack,
-                modifier = Modifier.align(Alignment.Start)
-            ) {
-                Text("← Back to durations")
-            }
-
-            Text(
-                text = "YOUR FOCUS SESSION",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF58735C)
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFFDCEBDD)
-                )
-            ) {
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 34.dp),
-
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-
-                    Text(
-                        text = "🌱",
-                        fontSize = 45.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Text(
-                        text = timerText,
-                        modifier = Modifier,
-                        fontSize = (52f / LocalDensity.current.fontScale.coerceAtLeast(1.15f)).sp,
-                        maxLines = 1,
-                        lineHeight = 64.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF304D38)
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = when {
-                            isComplete ->
-                                "Session completed! +${durationMinutes / 5} Sunlight earned."
-
-                            isRunning ->
-                                "Stay focused. Your island is growing."
-
-                            isPaused -> "Session paused."
-                            else -> "No active session."
-                        },
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                        color = Color(0xFF58735C)
-                    )
-                }
-            }
-
-            Button(
-                onClick = {
-                    when {
-                        isRunning -> viewModel.pauseFocusSession()
-                        isPaused -> viewModel.resumeFocusSession()
-                        else -> onBack()
-                    }
-                },
-
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 58.dp),
-
-                shape = RoundedCornerShape(18.dp),
-
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF486B52)
-                )
-            ) {
-
-                Text(
-                    text = when {
-                        isRunning -> "Pause"
-                        isPaused -> "Resume"
-                        else -> "Choose Another Session"
-                    },
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            OutlinedButton(
-                onClick = {
-                    viewModel.resetFocusSession()
-                    onBack()
-                },
-                enabled = isRunning || isPaused,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp),
-
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Text("Reset Timer")
-            }
-
-            Text(
-                text = "One task. One moment. Full focus.",
-                fontSize = 13.sp,
-                color = Color.Gray
-            )
+        projects?.let { rows -> HomeProject(rows, onOpenBuilder, onPostcards) }
+        TextButton(onClick = onSettings) { Text("Settings") }
     }
 }
 
@@ -812,10 +661,16 @@ fun FocusHistoryScreen(
                         Column(Modifier.weight(1f)) {
                             Text("${session.durationMinutes} min of focus", fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold, color = Color(0xFF183F34))
+                            val detail = listOfNotNull(session.intention,
+                                session.reflection?.let { "Progress: $it" }).joinToString(" · ")
+                            if (detail.isNotEmpty()) {
+                                Text(detail, fontSize = 14.sp, color = Color(0xFF24634E))
+                            }
                             Text("Completed at $time", fontSize = 14.sp, color = Color(0xFF53685B))
                         }
                         Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFF0C3)) {
-                            Text("☀ +${session.sunlightEarned}", Modifier.padding(10.dp),
+                            Text("☀ +${session.sunlightEarned}", Modifier.padding(10.dp)
+                                .semantics { contentDescription = "${session.sunlightEarned} Sunlight earned" },
                                 color = Color(0xFF72460B), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }

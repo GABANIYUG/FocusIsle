@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -25,11 +24,13 @@ fun IslandProgressCard(
     val nextMilestone = IslandProgressionConfig.getNextMilestone(currentLevel)
     val targetProgressFraction = IslandProgressionConfig.getProgressFraction(totalFocusMinutes, currentLevel)
 
-    val animatedProgress by animateFloatAsState(
-        targetValue = targetProgressFraction,
-        animationSpec = tween(durationMillis = 800),
-        label = "IslandProgressAnimation"
-    )
+    val animatedProgress = if (com.yug.focusisle.LocalIslandMotion.current.animate) {
+        animateFloatAsState(
+            targetValue = targetProgressFraction,
+            animationSpec = tween(durationMillis = 800),
+            label = "IslandProgressAnimation"
+        ).value
+    } else targetProgressFraction
 
     Card(
         modifier = modifier.fillMaxWidth(),

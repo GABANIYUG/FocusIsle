@@ -12,9 +12,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlayerProfile::class,
         FocusSession::class,
         ActiveFocusSession::class,
-        OwnedIslandObject::class
+        OwnedIslandObject::class,
+        IslandProject::class
     ],
-    version = 6,
+    version = 9,
     exportSchema = false
 )
 abstract class FocusIsleDatabase : RoomDatabase() {
@@ -80,39 +81,59 @@ abstract class FocusIsleDatabase : RoomDatabase() {
             }
         }
 
-        @Volatile
-        private var INSTANCE: FocusIsleDatabase? = null
-
-        @Volatile
-        private var DEMO_INSTANCE: FocusIsleDatabase? = null
-
-        fun getDatabase(context: Context): FocusIsleDatabase {
-            val isDemo = try {
-                com.yug.focusisle.debug.DebugPreferences.isDemoMode(context)
-            } catch (_: Throwable) {
-                false
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE active_focus_sessions ADD COLUMN intention TEXT")
+                db.execSQL("ALTER TABLE focus_sessions ADD COLUMN intention TEXT")
+                db.execSQL("ALTER TABLE focus_sessions ADD COLUMN reflection TEXT")
+                db.execSQL("ALTER TABLE player_profile ADD COLUMN dailyGoalMinutes INTEGER NOT NULL DEFAULT 60")
+                db.execSQL("ALTER TABLE player_profile ADD COLUMN lastFocusMinutes INTEGER NOT NULL DEFAULT 25")
+                db.execSQL("""
+                    UPDATE player_profile SET lastFocusMinutes = COALESCE(
+                        (SELECT durationMinutes FROM active_focus_sessions
+                         WHERE id = 1 AND durationMinutes IN (15,25,45,60)),
+                        (SELECT durationMinutes FROM focus_sessions
+                         WHERE durationMinutes IN (15,25,45,60) ORDER BY completedAt DESC, id DESC LIMIT 1),
+                        25
+                    ) WHERE id = 1
+                """)
             }
+        }
 
-            if (isDemo) {
-                return DEMO_INSTANCE ?: synchronized(this) {
-                    DEMO_INSTANCE ?: Room.databaseBuilder(
-                        context.applicationContext,
-                        FocusIsleDatabase::class.java,
-                        "focusisle_demo_database"
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS island_projects (
+                        projectId TEXT NOT NULL PRIMARY KEY,
+                        minutes INTEGER NOT NULL,
+                        lastSessionId TEXT,
+                        lastCredit INTEGER NOT NULL,
+                        completedAt INTEGER
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-                        .build().also { DEMO_INSTANCE = it }
-                }
-            } else {
-                return INSTANCE ?: synchronized(this) {
-                    INSTANCE ?: Room.databaseBuilder(
-                        context.applicationContext,
-                        FocusIsleDatabase::class.java,
-                        "focusisle_database"
-                    )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
-                        .build().also { INSTANCE = it }
-                }
+                """)
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE island_projects ADD COLUMN selected INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE island_projects SET selected = 1 WHERE projectId = 'first_light' AND completedAt IS NULL")
+            }
+        }
+
+        internal const val PROFILE = "focusisle_database"
+        private val instances = mutableMapOf<String, FocusIsleDatabase>()
+
+        @Synchronized
+        fun getDatabase(context: Context): FocusIsleDatabase {
+            val app = context.applicationContext
+            val name = profileDatabaseName(app)
+            return instances.getOrPut(name) {
+                val builder = Room.databaseBuilder(app, FocusIsleDatabase::class.java, name)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                if (name == PROFILE) builder.addCallback(RestoreCleanup(restoreMarker(app)))
+                builder.build()
             }
         }
     }

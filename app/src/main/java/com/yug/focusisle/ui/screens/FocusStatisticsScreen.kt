@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -71,12 +73,13 @@ private fun WeekPlot(days: List<DailyFocusStats>, selected: Long, select: (Long)
             val chosen = id == selected
             val today = day.date == days.last().date
             val name = day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-            val barColor = if (chosen) accentGreen else Color(0xFF9AC5AA)
+            val barColor = if (chosen) accentGreen else Color(0xFF5D8872)
             val slot = modifier.clip(RoundedCornerShape(10.dp))
                 .background(if (chosen) leaf else Color.Transparent)
-                .selectable(selected = chosen, onClick = { select(id) })
+                .selectable(selected = chosen, role = Role.RadioButton, onClick = { select(id) })
                 .semantics(mergeDescendants = true) {
-                    stateDescription = if (today) "Today, $num minutes" else "$num minutes"
+                    stateDescription = if (today) "Today, $num minutes" else
+                        day.date.format(DateTimeFormatter.ofPattern("d MMMM")) + ", $num minutes"
                 }
             if (horizontal) {
                 Row(slot.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
@@ -112,6 +115,7 @@ private fun WeekPlot(days: List<DailyFocusStats>, selected: Long, select: (Long)
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun FocusStatisticsScreen(
     todayStats: DailyFocusStats,
@@ -129,7 +133,7 @@ fun FocusStatisticsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Insights", style = MaterialTheme.typography.headlineMedium,
+            Text("Your week", style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold, color = darkGreen)
         }
         item {
@@ -154,14 +158,24 @@ fun FocusStatisticsScreen(
                     if (days.isEmpty()) {
                         Text("Loading your week…", color = darkGreen)
                     } else {
-                        WeekPlot(days, selected.date.toEpochDay()) { dateKey = it }
+                        val details = remember { BringIntoViewRequester() }
+                        var taps by remember { mutableIntStateOf(0) }
+                        LaunchedEffect(taps) {
+                            if (taps > 0) details.bringIntoView()
+                        }
+                        WeekPlot(days, selected.date.toEpochDay()) {
+                            dateKey = it
+                            taps++
+                        }
                         Text("Tap a day for details", color = Color(0xFF50695D), fontSize = 14.sp)
-                        Surface(color = Color(0xFFF1F6ED), shape = RoundedCornerShape(16.dp)) {
+                        Surface(modifier = Modifier.bringIntoViewRequester(details),
+                            color = Color(0xFFF1F6ED), shape = RoundedCornerShape(16.dp)) {
                             Column(Modifier.fillMaxWidth().padding(14.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite }) {
                                 Text(selected.date.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
                                     color = darkGreen, fontWeight = FontWeight.Bold)
-                                Text("${selected.totalFocusMinutes} min  ·  ${selected.completedSessionsCount} sessions  ·  +${selected.totalSunlightEarned} Sunlight",
+                                val unit = if (selected.completedSessionsCount == 1) "session" else "sessions"
+                                Text("${selected.totalFocusMinutes} min  ·  ${selected.completedSessionsCount} $unit  ·  +${selected.totalSunlightEarned} Sunlight",
                                     color = darkGreen, fontSize = 14.sp)
                             }
                         }

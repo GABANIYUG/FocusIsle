@@ -3,8 +3,11 @@ package com.yug.focusisle.data.repository
 
 import com.yug.focusisle.data.local.FocusIsleDao
 import com.yug.focusisle.data.local.FocusSession
+import com.yug.focusisle.data.local.IslandProject
+import com.yug.focusisle.data.model.IslandProjectConfig
 import com.yug.focusisle.data.local.PlayerProfile
 import com.yug.focusisle.data.model.DailyFocusStats
+import com.yug.focusisle.data.model.FocusOptions
 import com.yug.focusisle.data.model.WeeklyFocusStats
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -173,20 +176,32 @@ class FocusIsleRepository(
         return dao.getActiveFocusSession()
     }
 
+    suspend fun completedSessionById(sessionId: String): FocusSession? =
+        dao.completedSessionById(sessionId)
+
+    suspend fun setDailyGoal(minutes: Int) {
+        require(minutes in FocusOptions.goals)
+        ensurePlayerProfile()
+        check(dao.updateDailyGoal(minutes) == 1)
+    }
+
+    suspend fun saveReflection(sessionId: String, answer: String?): Boolean {
+        require(answer == null || answer in FocusOptions.reflections)
+        return dao.updateReflection(sessionId, answer) == 1
+    }
+
     // Start an active focus session.
     suspend fun startActiveFocusSession(
         sessionId: String,
         durationMinutes: Int,
         deadlineElapsedRealtime: Long,
         remainingMillis: Long,
-        bootCount: Int
+        bootCount: Int,
+        intention: String? = null
     ): Boolean {
+        require(intention == null || intention in FocusOptions.intentions)
         require(sessionId.isNotBlank()) { "Session identifier must not be blank." }
         require(durationMinutes > 0) { "Duration must be greater than zero." }
-
-        if (dao.getActiveFocusSession() != null) {
-            return false
-        }
 
         val activeSession = com.yug.focusisle.data.local.ActiveFocusSession(
             id = 1,
@@ -196,10 +211,10 @@ class FocusIsleRepository(
             deadlineElapsedRealtime = deadlineElapsedRealtime,
             remainingMillis = remainingMillis,
             bootCount = bootCount,
-            createdAtEpochMillis = System.currentTimeMillis()
+            createdAtEpochMillis = System.currentTimeMillis(),
+            intention = intention
         )
-        dao.upsertActiveFocusSession(activeSession)
-        return true
+        return dao.startWithPreferences(activeSession)
     }
 
     // Pause active focus session conditionally.
@@ -249,6 +264,7 @@ class FocusIsleRepository(
             sessionId = sessionId,
             durationMinutes = durationMinutes,
             sunlightEarned = sunlightEarned,
+            // History uses the time the session was recorded, even for a delayed alarm.
             completedAt = System.currentTimeMillis()
         )
         return dao.completeActiveSessionSafely(session, expectedBootCount, currentElapsedRealtime)
@@ -268,6 +284,15 @@ class FocusIsleRepository(
         )
         return dao.completeAndClearActiveSession(session)
     }
+
+    fun observeFirstLight(): Flow<IslandProject?> =
+        dao.observeProject(IslandProjectConfig.FIRST_LIGHT)
+
+    suspend fun startFirstLight(): Boolean = chooseProject(IslandProjectConfig.FIRST_LIGHT)
+
+    fun observeProjects(): Flow<List<IslandProject>> = dao.observeProjects()
+
+    suspend fun chooseProject(id: String): Boolean = dao.chooseProject(id)
 
     // Observe owned island objects.
     fun observeOwnedIslandObjects(): Flow<List<com.yug.focusisle.data.local.OwnedIslandObject>> {
