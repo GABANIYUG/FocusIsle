@@ -1,6 +1,10 @@
 package com.yug.focusisle
 
 import android.os.SystemClock
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -94,6 +98,8 @@ internal fun FocusPreferences(goal: Int, onGoal: (Int) -> Unit, close: () -> Uni
                         NotificationSettingCard(onRequestPermission = { prompt = true })
                     }
                     ExactAlarmSettingCard()
+                    HorizontalDivider()
+                    PrivacyPanel()
                 }
                 Button(onClick = close, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                     .heightIn(min = 48.dp)) { Text("Done") }
@@ -104,6 +110,38 @@ internal fun FocusPreferences(goal: Int, onGoal: (Int) -> Unit, close: () -> Uni
         NotificationPermissionPromptDialog(
             onDismiss = { prompt = false }, onPermissionResult = { revision++ }
         )
+    }
+}
+
+@Composable
+internal fun PrivacyPanel() {
+    val context = LocalContext.current
+    var details by rememberSaveable { mutableStateOf(false) }
+    var failed by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = { details = !details },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(if (details) "Hide privacy details" else "Privacy & data")
+    }
+    if (details) {
+        Text("Your data", fontWeight = FontWeight.Bold, color = Pine)
+        Text("FocusIsle saves sessions, intentions, reflections, goals and island progress on this device. You can focus offline without an account.",
+            color = SecondaryInk)
+        Text("Backup and transfer", fontWeight = FontWeight.Bold, color = Pine)
+        Text("Android may back up or transfer your app data depending on your device settings. Review Backup in Android Settings to manage this.",
+            color = SecondaryInk)
+        Text("Manage local data", fontWeight = FontWeight.Bold, color = Pine)
+        Text("App info lets you review permissions and storage. Clearing storage permanently removes local history, purchases and postcards from this device.",
+            color = SecondaryInk)
+        TextButton(onClick = {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null))
+            try {
+                context.startActivity(intent)
+            } catch (_: android.content.ActivityNotFoundException) {
+                failed = true
+            }
+        }) { Text("Open Android app info") }
+        if (failed) Text("Open Android Settings, then Apps and FocusIsle.", color = Pine)
     }
 }
 
@@ -127,7 +165,7 @@ fun FocusSessionScreen(
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            TextButton(onClick = onBack) { Text("Back to island") }
+            TextButton(onClick = onBack) { Text("Back to Home") }
             Text("What needs your attention?", color = Pine, fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.headlineSmall)
             Text("Optional · Tap again to clear", color = SecondaryInk)
@@ -219,7 +257,7 @@ fun FocusTimerScreen(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
-        TextButton(onClick = onHome, modifier = Modifier.align(Alignment.Start)) { Text("Back to island") }
+        TextButton(onClick = onHome, modifier = Modifier.align(Alignment.Start)) { Text("Back to Home") }
         if (session == null) {
             Text(if (initialized) "No active session." else "Restoring your $durationMinutes min timer…",
                 color = SecondaryInk)
@@ -278,7 +316,7 @@ fun SessionResult(
         Button(onClick = { deadline = SystemClock.elapsedRealtime() + FocusOptions.BREAK_MILLIS },
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) { Text("Take a 5-minute break") }
         OutlinedButton(onClick = onHome, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
-            Text("Back to island")
+            Text("Back to Home")
         }
     }
 }
@@ -307,7 +345,7 @@ private fun RestScreen(deadline: Long, finish: () -> Unit) {
         ClockFace(remaining, if (remaining > 0L) "Rest your eyes." else "Break complete")
         Text("Breaks are silent and earn no Sunlight.", color = SecondaryInk)
         Button(onClick = finish, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-            Text(if (remaining > 0L) "Skip break" else "Back to island")
+            Text(if (remaining > 0L) "Skip break" else "Back to Home")
         }
     }
 }

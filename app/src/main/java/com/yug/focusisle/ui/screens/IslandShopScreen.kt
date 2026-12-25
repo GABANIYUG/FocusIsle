@@ -47,6 +47,9 @@ fun IslandShopScreen(
         ) {
             item(key = "shop_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Back to island")
+                    }
                     Text("Island shop", style = MaterialTheme.typography.headlineMedium,
                         color = Color(0xFF183F34), fontWeight = FontWeight.Bold)
                     Surface(shape = RoundedCornerShape(20.dp), color = Color(0xFFFFEDBA)) {

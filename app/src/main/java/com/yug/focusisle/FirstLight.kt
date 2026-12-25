@@ -192,6 +192,10 @@ internal fun ProjectResult(project: IslandProject) {
     }
 }
 
+internal fun postcardDate(timestamp: Long): String =
+    Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
+        .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG))
+
 @Composable
 fun PostcardButton(timestamp: Long, mapTarget: Modifier? = null, id: String = IslandProjectConfig.FIRST_LIGHT) {
     val card = letters[id] ?: return
@@ -206,8 +210,7 @@ fun PostcardButton(timestamp: Long, mapTarget: Modifier? = null, id: String = Is
         }
     }
     if (open) {
-        val date = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate()
-            .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG))
+        val date = postcardDate(timestamp)
         AlertDialog(
             onDismissRequest = { open = false },
             containerColor = Color(0xFFFFF9ED),
