@@ -57,6 +57,12 @@ local.properties
 # Signing credentials
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.jceks
+*.key
+*.pem
+signing.properties
 key.properties
 keystore.properties
 
