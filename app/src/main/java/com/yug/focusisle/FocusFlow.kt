@@ -131,7 +131,7 @@ internal fun PrivacyPanel() {
         Text("FocusIsle saves sessions, intentions, reflections, goals and island progress on this device. You can focus offline without an account.",
             color = SecondaryInk)
         Text("Backup and transfer", fontWeight = FontWeight.Bold, color = Pine)
-        Text("Android may back up or transfer your app data depending on your device settings. Review Backup in Android Settings to manage this.",
+        Text("Depending on device settings, Android may back up or transfer your focus history, island and preferences. Restoring a backup ends any unfinished timer without adding a reward. Manage backups in Android Settings.",
             color = SecondaryInk)
         Text("Manage local data", fontWeight = FontWeight.Bold, color = Pine)
         Text("App info lets you review permissions and storage. Clearing storage permanently removes local history, purchases and postcards from this device.",

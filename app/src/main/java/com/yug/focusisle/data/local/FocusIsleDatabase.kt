@@ -121,39 +121,19 @@ abstract class FocusIsleDatabase : RoomDatabase() {
             }
         }
 
-        @Volatile
-        private var INSTANCE: FocusIsleDatabase? = null
+        internal const val PROFILE = "focusisle_database"
+        private val instances = mutableMapOf<String, FocusIsleDatabase>()
 
-        @Volatile
-        private var DEMO_INSTANCE: FocusIsleDatabase? = null
-
+        @Synchronized
         fun getDatabase(context: Context): FocusIsleDatabase {
-            val isDemo = try {
-                com.yug.focusisle.debug.DebugPreferences.isDemoMode(context)
-            } catch (_: Throwable) {
-                false
-            }
-
-            if (isDemo) {
-                return DEMO_INSTANCE ?: synchronized(this) {
-                    DEMO_INSTANCE ?: Room.databaseBuilder(
-                        context.applicationContext,
-                        FocusIsleDatabase::class.java,
-                        "focusisle_demo_database"
-                    )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
-                        .build().also { DEMO_INSTANCE = it }
-                }
-            } else {
-                return INSTANCE ?: synchronized(this) {
-                    INSTANCE ?: Room.databaseBuilder(
-                        context.applicationContext,
-                        FocusIsleDatabase::class.java,
-                        "focusisle_database"
-                    )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
-                        .build().also { INSTANCE = it }
-                }
+            val app = context.applicationContext
+            val name = profileDatabaseName(app)
+            return instances.getOrPut(name) {
+                val builder = Room.databaseBuilder(app, FocusIsleDatabase::class.java, name)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                if (name == PROFILE) builder.addCallback(RestoreCleanup(restoreMarker(app)))
+                builder.build()
             }
         }
     }
